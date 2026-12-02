@@ -444,7 +444,11 @@ describe('dev login', () => {
 
   it('is not enabled by the deployed configuration', () => {
     const toml = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8').replace(/^\s*#.*$/gm, '');
-    expect(toml).not.toMatch(/DEV_LOGIN|SECRET|\[vars\]/);
+    expect(toml).not.toMatch(/DEV_LOGIN|SECRET|ADMIN_SUB|GOOGLE/);
+    // The public address is the only variable, and it can never be a local one.
+    const vars = /\[vars\]([^[]*)/.exec(toml)![1]!.trim();
+    expect(vars).toMatch(/^APP_ORIGIN = "https:\/\/[a-z0-9.-]+\.workers\.dev"$/);
+    expect(toml.match(/vars/g)).toHaveLength(1);
   });
 });
 
