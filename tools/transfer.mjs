@@ -42,7 +42,7 @@ export function buildTransfer(query, from, to) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [from, to] = process.argv.slice(2);
   if (!from || !to) throw new Error('Usage: node tools/transfer.mjs <local email> <published email>');
-  const query = (sql) => JSON.parse(execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'tikrar',
+  const query = (sql) => JSON.parse(execFileSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'itqan',
     '--local', '--json', '--command', sql], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 }))[0].results;
   const sql = buildTransfer(query, from, to.toLowerCase());
   writeFileSync('private/transfer.sql', sql);

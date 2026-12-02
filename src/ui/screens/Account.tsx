@@ -13,7 +13,7 @@ export function SignIn() {
   const code = new URLSearchParams(location.search).get('error');
   return (
     <>
-      <Title sub="متابعة ورد الحفظ والمراجعة.">برنامج الحفظ</Title>
+      <Title sub="متابعة ورد الحفظ والمراجعة.">إتقان</Title>
       {code !== null && <Note tone="bad"><p>{Object.hasOwn(LOGIN_ERRORS, code) ? LOGIN_ERRORS[code] : 'لم يكتمل تسجيل الدخول. أعد المحاولة.'}</p></Note>}
       <div role="status">{s.notice && <Note tone={s.notice.tone}><p>{s.notice.text}</p></Note>}</div>
       <a class="btn b-main" href="/auth/login" onClick={() => store.forgetSaved()}>الدخول بحساب Google</a>
