@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { focusName, focusPages, JUZ_START, SURAHS, surahsOn, type Focus } from '../../domain/quran';
+import { surahsOn } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
 import type { ReviewItem } from '../../domain/wird';
 import type { LogVerdict, Me, Today as TodayData } from '../../shared/api';
@@ -9,6 +9,7 @@ import { addCount, draftKey, HIFZ_STEPS, loadDraft, markKey, stepKey, TARGET, to
 import { amount, asItems, dateTime, dayName, duration, formatRanges, groupPages, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
 import { todayView, WIRD_NAME } from '../lib/view';
+import { leftText, shownName } from './FocusCard';
 
 /** Asks the server at the boundary; this clock only decides when to ask. */
 function Countdown({ label, at }: { label: string; at: number }) {
@@ -152,7 +153,7 @@ function Wird({ wird, today, d, locked, n }: RowProps) {
 }
 
 /** Today's plan in order: the new page and its steps, then yesterday's, rabt and review. */
-function PlanList({ today, d, locked }: { today: TodayData; d: DraftApi; locked: boolean }) {
+function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: DraftApi; locked: boolean }) {
   const pages = groupPages(asItems(today.hifz));
   const hifzDone = today.doneAt.hifz !== undefined, hasHifz = pages.length > 0;
   let n = 0;
@@ -166,6 +167,7 @@ function PlanList({ today, d, locked }: { today: TodayData; d: DraftApi; locked:
               <span class="step-n" aria-hidden="true">{num(++n)}</span>
               <div class="step-body"><div class="step-line"><div class="step-text"><strong>رقم الوجه</strong>
                 <span class="step-pages">{pages.map(pageLabel).join('، ')}<span class="hint"> ({[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join("، ")})</span></span>
+                {me.focus?.current && <span class="hint">ملتزم بحفظ {shownName(me.focus.current)}، بقي {leftText(me.focus.leftPages)}</span>}
                 {pages.some((p) => p.part !== 'full') && <span class="hint">قف عند أقرب نهاية آية لوسط الصفحة.</span>}
               </div></div></div>
             </li>
@@ -188,53 +190,6 @@ function PlanList({ today, d, locked }: { today: TodayData; d: DraftApi; locked:
       </ol>
       {!locked && <p class="hint">المربعات والعدّادات مسودة على جهازك. التسجيل بزر «تم»، ونقص الربط أو المراجعة أو تكرار الأمس تفريط كامل.</p>}
     </section>
-  );
-}
-
-const focusValue = (f: Focus | null) => (f ? `${f.kind}:${f.number}` : '');
-const shownName = (f: Focus | null) => (f ? focusName(f).replace(/\d+/, (n) => num(Number(n))) : 'ترتيب المصحف');
-
-/** What is memorized next: page order, or a surah or juz kept until it is finished. */
-function FocusCard({ me }: { me: Me }) {
-  const { store, s } = useApp();
-  const [choice, setChoice] = useState('');
-  const [asking, setAsking] = useState(false);
-  const f = me.focus;
-  const [kind, n] = choice.split(':');
-  const chosen: Focus | null = choice === '' || choice === 'order' ? null : { kind: kind as Focus['kind'], number: Number(n) };
-  const range = chosen && focusPages(chosen);
-  const current = focusValue(f.next ? f.next.focus : f.current);
-  return (
-    <details class="card focus">
-      <summary><strong>ترتيب الحفظ:</strong> {shownName(f.next ? f.next.focus : f.current)}</summary>
-      <p><strong>{shownName(f.current)}</strong>{f.current && `، بقي ${f.leftPages === 0.5 ? 'نصف صفحة' : `${num(Math.ceil(f.leftPages))} صفحة`}`}</p>
-      {f.next && <p>من ورد الحفظ التالي: <strong>{shownName(f.next.focus)}</strong></p>}
-      {f.halfPage !== null && <p class="hint">أكمل صفحة {num(f.halfPage)} أولًا، ثم تستطيع الاختيار.</p>}
-      {f.halfPage === null && !f.canChange && <p class="hint">بدأت حفظها، فالتزم بها حتى تنهيها. بعدها تختار غيرها أو يعود ترتيب المصحف.</p>}
-      {f.canChange && (
-        <>
-          <label class="field"><span>اختيار سورة أو جزء</span>
-            <select value={choice} disabled={!store.canWrite} onChange={(e) => setChoice(e.currentTarget.value)}>
-              <option value="">اختر…</option>
-              {current !== '' && <option value="order">ترتيب المصحف</option>}
-              <optgroup label="السور">{SURAHS.map((x) => <option key={x.number} value={`surah:${x.number}`} disabled={current === `surah:${x.number}`}>{x.name}</option>)}</optgroup>
-              <optgroup label="الأجزاء">{JUZ_START.map((_, i) => <option key={i} value={`juz:${i + 1}`} disabled={current === `juz:${i + 1}`}>الجزء {num(i + 1)}</option>)}</optgroup>
-            </select>
-          </label>
-          <Button busy={s.busy === 'focus'} disabled={choice === '' || !store.canWrite} onClick={() => setAsking(true)}>اختيار</Button>
-        </>
-      )}
-      {asking && (
-        <Dialog title={`${shownName(chosen)}؟`} onClose={() => setAsking(false)}>
-          {range && <p>الصفحات من {num(range.fromPage)} إلى {num(range.toPage)}، صفحات كاملة بكل ما فيها من السور، عدا ما حفظته.</p>}
-          <p>{chosen ? 'يسري من ورد الحفظ التالي. تستطيع التغيير قبل حفظ أول جزء منها، وبعده تلتزم بها حتى تنهيها.' : 'يسري من ورد الحفظ التالي.'}</p>
-          <div class="row">
-            <Button kind="main" disabled={!store.canWrite} onClick={() => { setAsking(false); setChoice(''); void store.write({ type: 'focus', focus: chosen }); }}>تأكيد</Button>
-            <Button onClick={() => setAsking(false)}>رجوع</Button>
-          </div>
-        </Dialog>
-      )}
-    </details>
   );
 }
 
@@ -324,10 +279,9 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
       </dl>
       {v.kind === 'closed' && <Countdown label="ورد اليوم التالي يظهر بعد الفجر، بقي" at={today.fajr} />}
       {!d.saved && <Note tone="warn"><p>تعذّر حفظ العلامات على هذا الجهاز. قد تضيع عند إغلاق الصفحة.</p></Note>}
-      <PlanList today={today} d={d} locked={v.kind !== 'working'} />
+      <PlanList me={me} today={today} d={d} locked={v.kind !== 'working'} />
       {v.kind === 'working' && <Countdown label={grace ? 'الوقت المتبقي حتى الظهر' : 'الوقت المتبقي حتى الفجر'} at={deadline(today)} />}
       {v.kind === 'working' && <Complete today={today} remaining={v.remaining} />}
-      {me.focus && <FocusCard me={me} />}
       {v.kind === 'working' && v.waitingForComplete && (
         <a class="jump" href="#complete-h" onClick={(e) => {
           e.preventDefault();

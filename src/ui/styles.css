@@ -155,7 +155,6 @@ textarea { width: 100%; min-height: 96px; padding: 12px; font: inherit; color: i
 .step .drafts summary { min-height: 48px; padding-block: .6rem; font-size: .92rem; color: var(--soft); }
 .plan ~ .countdown { margin: 0; padding: .2rem; }
 .plan ~ .countdown .digits { font-size: 1.9rem; }
-.focus summary { min-height: 48px; }
 
 /* A log that reads at a glance. */
 .chips { display: flex; flex-wrap: wrap; gap: .45rem; margin-block: .5rem; }
@@ -172,3 +171,10 @@ textarea { width: 100%; min-height: 96px; padding: 12px; font: inherit; color: i
 .cells div { background: var(--bg); border-radius: .5rem; padding: .25rem .5rem; min-width: 0; }
 .cells dt { color: var(--soft); font-size: .8rem; }
 .cells dd { margin: 0; font-weight: 700; }
+
+.now { display: grid; gap: .4rem; margin: 0; }
+.now div { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; background: var(--bg); border-radius: .6rem; padding: .5rem .8rem; }
+.now dt { color: var(--soft); }
+.now dd { margin: 0; font-weight: 700; }
+.now .hint { font-weight: 400; }
+.preview { border-inline-start: .3rem solid var(--accent); padding-inline-start: .8rem; }

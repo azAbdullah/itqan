@@ -69,7 +69,7 @@ export function Setup() {
         {step === 1 && <Prior prior={prior} onChange={setPrior} />}
         {step === 2 && <PlaceFields {...props} />}
       </div>
-      {step === 2 && <Note tone="plain"><p>عند الحفظ يبدأ برنامجك على الخادم، ويكون الحفظ بترتيب المصحف. يمكنك اختيار سورة أو جزء من شاشة اليوم. يمكن تغيير الإعدادات لاحقًا، وتسري من يوم تالٍ.</p></Note>}
+      {step === 2 && <Note tone="plain"><p>عند الحفظ يبدأ برنامجك على الخادم، ويكون الحفظ بترتيب المصحف. يمكنك اختيار سورة أو جزء من الإعدادات. يمكن تغيير الإعدادات لاحقًا، وتسري من يوم تالٍ.</p></Note>}
       <div class="row">
         <Button kind="main" busy={s.busy === 'setup'} disabled={step === 2 && !store.canWrite} onClick={next}>{step === 2 ? 'حفظ وبدء البرنامج' : 'التالي'}</Button>
         {step > 0 && <Button disabled={s.busy !== null} onClick={() => go(step - 1)}>السابق</Button>}

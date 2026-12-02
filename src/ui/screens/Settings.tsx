@@ -3,6 +3,7 @@ import type { Me } from '../../shared/api';
 import { Button, Note, Title, useApp } from '../components';
 import { checkConfig } from '../lib/setup';
 import { userId } from '../lib/storage';
+import { FocusCard } from './FocusCard';
 import { AmountField, PlaceFields, toConfig, type Draft } from './ConfigFields';
 
 function ConfigForm({ me }: { me: Me }) {
@@ -80,7 +81,7 @@ export function Settings({ me }: { me: Me }) {
     <>
       <Title sub={<>{me.name} <bdi dir="ltr">{me.email}</bdi></>}>الإعدادات</Title>
       {me.state !== 'active' ? <Note tone="plain" icon="pause"><p>لا تُغيّر إعدادات البرنامج أثناء التوقيف.</p></Note>
-        : me.config && <ConfigForm key={userId(me)} me={me} />}
+        : me.config && <>{me.focus && <FocusCard key={JSON.stringify([me.focus.current, me.focus.next])} me={me} />}<ConfigForm key={userId(me)} me={me} /></>}
       <AccountTools />
     </>
   );
