@@ -16,3 +16,4 @@ exports/
 *.pem
 *.key
 !.dev.vars.example
+.claude/

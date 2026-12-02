@@ -9,9 +9,13 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json && tsc -p tsconfig.worker.json"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "5.20261201.1",
+    "@preact/preset-vite": "2.10.6",
     "fast-check": "4.11.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "vite": "8.4.1",
+    "vitest": "^5.1.2",
+    "wrangler": "4.170.0"
   },
   "dependencies": {
     "adhan": "4.4.6",
