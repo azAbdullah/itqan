@@ -3,6 +3,7 @@ import { Banners, Icon, useApp, type IconName } from './components';
 import { userId } from './lib/storage';
 import { screenFor, tabOf, type Tab } from './lib/view';
 import { Failed, Loading, Revoked, SignIn, Suspended } from './screens/Account';
+import { Admin } from './screens/Admin';
 import { DayDetail, Log, useLog } from './screens/Log';
 import { Settings } from './screens/Settings';
 import { Setup } from './screens/Setup';
@@ -44,6 +45,7 @@ export function App() {
       case 'today': return <Today key={`${userId(me!)}:${me!.today!.day}`} me={me!} today={me!.today!} />;
       case 'log': return <Log log={log} />;
       case 'day': return <DayDetail key={screen.day} log={log} day={screen.day} />;
+      case 'admin': return <Admin me={me!} />;
       case 'settings': return <Settings me={me!} />;
       case 'revoked': return <Revoked me={me!} />;
       default: return <Suspended me={me!} />;
@@ -58,7 +60,7 @@ export function App() {
       </main>
       {tab && (
         <nav class="tabs" aria-label="الأقسام">
-          {TABS.map((t) => <a key={t.tab} href={t.href} aria-current={t.tab === tab ? 'page' : undefined}><Icon name={t.icon} />{t.label}</a>)}
+          {[...TABS, ...(me?.isAdmin ? [{ tab: 'admin' as const, href: '#/admin', label: 'الأدمن', icon: 'shield' as const }] : [])].map((t) => <a key={t.tab} href={t.href} aria-current={t.tab === tab ? 'page' : undefined}><Icon name={t.icon} />{t.label}</a>)}
         </nav>
       )}
     </>

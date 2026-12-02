@@ -15,6 +15,8 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/setup', { config: CONFIG, prior: [] }], ['POST', '/api/config', CONFIG],
   ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D }],
   ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }],
+  ['POST', '/api/admin/invite', { email: 'z@x.test', action: 'add', reason: 'r' }], ['POST', '/api/admin/user', { userId: 'x', action: 'suspend', reason: 'r' }],
+  ['POST', '/api/admin/cancel', { userId: 'x', day: D, reason: 'r' }], ['POST', '/api/admin/publish', { kind: 'hijri', value: 0, reason: 'r' }],
   ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
 ];
 const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export'];
@@ -32,7 +34,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe('the lists above cover every route', () => {
   it('tests every endpoint', () => {
-    expect([...WRITES.map(([m, p]) => `${m} ${p}`), ...READS.map((p) => `GET ${p}`)].sort())
+    expect([...WRITES.map(([m, p]) => `${m} ${p}`), ...READS.map((p) => `GET ${p}`), 'GET /api/admin/overview'].sort())
       .toEqual(ENDPOINTS.map((e) => `${e.method} ${e.path}`).sort());
   });
 });
@@ -91,7 +93,8 @@ describe('one user cannot reach another', () => {
     for (const [m, p, body] of WRITES) {
       // A's id anywhere is refused, and without it B acts on B alone.
       for (const id of ['userId', 'user_id', 'sub', 'email']) {
-        expect((await b.call(m, p, { ...body, [id]: a.id })).body).toEqual({ error: 'bad_request' });
+        // Naming a target is part of the admin routes, which refuse anyone else.
+        expect((await b.call(m, p, { ...body, [id]: a.id })).body).toEqual({ error: id in body ? 'forbidden' : 'bad_request' });
       }
       await b.call(m, p, body);
       expect((await b.call(m, `${p}?userId=${a.id}`, body)).status).toBe(400);

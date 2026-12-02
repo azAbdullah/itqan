@@ -41,6 +41,21 @@ export interface LegacyRow {
   repeat: number | null; detailsRead: boolean; dateInferred: boolean;
 }
 
+/** A summary the server computes; the admin never sees the wirds themselves. */
+export interface AdminUser {
+  id: string; name: string; email: string; isAdmin: boolean; state: AccountState;
+  lastDay: Day | null; lastVerdict: LogVerdict | null; lastActivity: number | null;
+  misses: Day[]; chancesLeft: number; suspendedSince: Day | null; memorizedPages: number;
+}
+export interface AdminOverview {
+  users: AdminUser[];
+  invites: { email: string; revoked: boolean; used: boolean }[];
+  announcement: string | null;
+  pledge: { version: number; text: string };
+  hijriShift: -1 | 0 | 1;
+  actions: { at: number; action: string; target: string | null; reason: string }[];
+}
+
 export interface FocusState {
   current: Focus | null;
   /** Pages of the choice still to memorize. */
@@ -93,6 +108,12 @@ export interface ApiError { error: ErrorCode }
  * GET    /api/legacy                     -> {rows: LegacyRow[]} (newest first)
  * POST   /api/import   {config, source, rows} -> Me (admin, instead of setup; keeps real memorization days)
  * GET    /api/export                     -> JSON file of everything the user owns
+ * Admin only; every write carries a reason and is kept in the audit log:
+ * GET    /api/admin/overview             -> AdminOverview
+ * POST   /api/admin/invite   {email, action: add|revoke|restore, reason}
+ * POST   /api/admin/user     {userId, action: suspend|reopen, reason}
+ * POST   /api/admin/cancel   {userId, day, reason}
+ * POST   /api/admin/publish  {kind: announcement|pledge|hijri, value, reason}
  * GET    /auth/login, GET /auth/callback, POST /auth/logout
  *
  * The time of /api/complete decides done or caught_up; a finished day without it is

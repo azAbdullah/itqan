@@ -44,6 +44,107 @@ describe('setup and opening', () => {
 
 });
 
+describe('admin', () => {
+  async function pair() {
+    const w = new World(), u = await w.user('a'), boss = await w.user('boss', 'admin-sub');
+    await u.setup(CONFIG, [{ fromPage: 1, toPage: 20 }]);
+    const act = (path: string, body: object, x = {}) => boss.post(`/api/admin/${path}`, { reason: 'سبب', ...body }, x);
+    const see = async () => (await boss.get('/api/admin/overview')).body;
+    const row = async () => (await see()).users.find((x: { id: string }) => x.id === u.id);
+    return { w, u, boss, act, see, row };
+  }
+  const missTo = (w: World, n: number) => { w.now = bounds(addDays(D, n - 1)).dhuhr + 1; };
+
+  it('refuses everyone else, on every admin route', async () => {
+    const { w, u } = await pair();
+    expect((await u.get('/api/admin/overview')).body).toEqual({ error: 'forbidden' });
+    for (const [p, b] of [['invite', { email: 'q@x.test', action: 'add' }], ['user', { userId: u.id, action: 'reopen' }], ['cancel', { userId: u.id, day: D }], ['publish', { kind: 'hijri', value: 1 }]] as const) {
+      expect((await u.post(`/api/admin/${p}`, { ...b, reason: 'x' })).body).toEqual({ error: 'forbidden' });
+    }
+    expect(w.sql('SELECT * FROM admin_actions')).toEqual([]);
+  });
+  it('shows the same standing as the user sees, and no wirds', async () => {
+    const { w, u, see, row } = await pair();
+    await u.finish();
+    missTo(w, 3);
+    const me = await u.me(), r = await row();
+    expect(r).toMatchObject({ state: 'active', misses: me.misses, chancesLeft: me.chancesLeft, memorizedPages: 21, lastVerdict: 'missed' });
+    expect(JSON.stringify(await see())).not.toMatch(/assignment|rabt|review|"hifz"/);
+  });
+  it('pledge then approval opens with two chances', async () => {
+    const { w, u, act, row } = await pair();
+    missTo(w, 5);
+    expect((await u.me()).state).toBe('suspended');
+    await u.post('/api/pledge', { version: 2 });
+    expect((await row()).state).toBe('awaiting_approval');
+    expect((await act('user', { userId: u.id, action: 'reopen' })).status).toBe(200);
+    expect(await u.me()).toMatchObject({ state: 'active', chancesLeft: 2 });
+    expect((await u.me()).today).not.toBeNull();
+    expect((await act('user', { userId: u.id, action: 'reopen' })).body).toEqual({ error: 'conflict' });
+  });
+  it('suspends an open day without a miss, and can reopen the same day', async () => {
+    const { w, u, act } = await pair();
+    expect((await act('user', { userId: u.id, action: 'suspend' })).status).toBe(200);
+    expect((await u.me()).state).toBe('suspended');
+    expect((await u.post('/api/done', { day: D, wird: 'review' })).body).toEqual({ error: 'suspended' });
+    expect((await act('user', { userId: u.id, action: 'reopen' })).status).toBe(200);
+    w.now = bounds(D).fajr + 1;
+    expect(await u.me()).toMatchObject({ state: 'active', misses: [] });
+    expect((await u.me()).today).toMatchObject({ day: addDays(D, 1), isRepeat: true });
+  });
+  it('suspending during the grace window makes no miss either', async () => {
+    const { w, u, act } = await pair();
+    w.now = bounds(D).fajr + 1;
+    await act('user', { userId: u.id, action: 'suspend' });
+    w.now = bounds(D).dhuhr + 1;
+    expect((await u.me()).misses).toEqual([]);
+  });
+  it('cancels a miss once, keeps it in the log and lifts the suspension', async () => {
+    const { w, u, act } = await pair();
+    missTo(w, 5);
+    expect((await u.me()).state).toBe('suspended');
+    expect((await act('cancel', { userId: u.id, day: D })).status).toBe(200);
+    expect(await u.me()).toMatchObject({ state: 'active', chancesLeft: 0 });
+    expect((await u.get('/api/log')).body.days.find((d: { day: string }) => d.day === D)).toMatchObject({ verdict: 'missed', cancelledMiss: true });
+    expect((await act('cancel', { userId: u.id, day: D })).body).toEqual({ error: 'conflict' });
+    expect((await act('cancel', { userId: u.id, day: addDays(D, 40) })).body).toEqual({ error: 'conflict' });
+  });
+  it('invites, revokes and restores', async () => {
+    const { w, u, act, see } = await pair();
+    expect((await act('invite', { email: ' New@X.test ', action: 'add' })).status).toBe(200);
+    expect((await act('invite', { email: 'new@x.test', action: 'add' })).body).toEqual({ error: 'conflict' });
+    expect((await see()).invites.find((i: { email: string }) => i.email === 'new@x.test')).toEqual({ email: 'new@x.test', revoked: false, used: false });
+    await act('invite', { email: 'a@x.test', action: 'revoke' });
+    expect((await u.get('/api/me')).status).toBe(401);
+    w.now += 3 * HOUR;
+    expect((await act('invite', { email: 'a@x.test', action: 'restore' })).status).toBe(200);
+    expect((await (await w.login('a')).me()).state).toBe('active');
+  });
+  it('publishes, with history, and needs a reason', async () => {
+    const { w, u, act, see } = await pair();
+    await act('publish', { kind: 'announcement', value: 'مرحبًا' });
+    expect((await u.me()).announcement).toBe('مرحبًا');
+    await act('publish', { kind: 'announcement', value: null });
+    expect((await u.me()).announcement).toBeNull();
+    await act('publish', { kind: 'pledge', value: 'نص جديد' });
+    expect((await see()).pledge).toEqual({ version: 3, text: 'نص جديد' });
+    await act('publish', { kind: 'hijri', value: 1 });
+    expect((await see()).hijriShift).toBe(1);
+    const n = w.sql('SELECT count(*) AS n FROM admin_actions')[0].n;
+    for (const bad of [{ kind: 'hijri', value: 2 }, { kind: 'x', value: 'y' }, { kind: 'pledge', value: '' }, { kind: 'pledge', value: 'x', reason: ' ' }]) {
+      expect((await act('publish', bad)).body).toEqual({ error: 'bad_request' });
+    }
+    expect(w.sql('SELECT count(*) AS n FROM admin_actions')[0].n).toBe(n);
+  });
+  it('acts once for a repeated key', async () => {
+    const { w, u, act } = await pair();
+    const key = '00000000-0000-4000-8000-000000000001';
+    for (let i = 0; i < 2; i++) expect((await act('user', { userId: u.id, action: 'suspend' }, { key })).status).toBe(200);
+    expect((await act('user', { userId: u.id, action: 'reopen' }, { key })).body).toEqual({ error: 'conflict' });
+    expect(w.sql('SELECT count(*) AS n FROM admin_actions')[0].n).toBe(1);
+  });
+});
+
 describe('importing a record', () => {
   const row = (day: string, status: string, hifz: number[] | null = null) => ({
     day, status, programDay: null, time: null, hifz, rabt: null, review: null, repeat: null, detailsRead: false, dateInferred: false,

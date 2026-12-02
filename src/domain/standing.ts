@@ -12,12 +12,11 @@ export interface Standing { suspendedSince: Day | null; misses: Day[]; chancesLe
 
 /**
  * Cancelled misses must be left out. A miss counts in the Hijri month of its own day.
+ * Events of one day keep the order they happened in.
  * Reopening starts a new count with two chances until that Hijri month ends.
  */
 export function standing(events: StandingEvent[], today: Day, monthOf: (day: Day) => string): Standing {
-  const rank = { reopened: 0, missed: 1, suspended: 2 };
-  const sorted = [...events].sort((a, b) =>
-    a.day < b.day ? -1 : a.day > b.day ? 1 : rank[a.type] - rank[b.type]);
+  const sorted = [...events].sort((a, b) => a.day < b.day ? -1 : a.day > b.day ? 1 : 0);
   let month = '', limit = MONTHLY_CHANCES, misses: Day[] = [], suspendedSince: Day | null = null;
   const enter = (day: Day) => {
     const m = monthOf(day);

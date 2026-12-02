@@ -130,3 +130,4 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 @media (max-height: 420px) { .tabs, .jump { position: static; } .tap { min-height: 64px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (forced-colors: active) { .choice:has(:checked), .mark:has(:checked) { outline: 2px solid Highlight; } }
+textarea { width: 100%; min-height: 96px; padding: 12px; font: inherit; color: inherit; background: transparent; border: 2px solid currentColor; border-radius: 12px; box-sizing: border-box; }

@@ -10,19 +10,21 @@ export const VERDICT_NAME: Record<LogVerdict, string> = {
   done: 'إتمام', caught_up: 'استدراك', excused: 'إتمام بعذر', missed: 'تفريط', suspended: 'موقوف',
 };
 
-export type Tab = 'today' | 'log' | 'settings';
+export type Tab = 'today' | 'log' | 'settings' | 'admin';
 export type Phase = 'loading' | 'signin' | 'error' | 'ready';
 export type Screen =
-  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' }
+  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' }
   | { name: 'day'; day: string };
 
 export const tabOf = (s: Screen): Tab | null =>
-  s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' ? 'settings'
+  s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' ? 'settings' : s.name === 'admin' ? 'admin'
     : s.name === 'today' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
 
 export function screenFor(phase: Phase, me: Me | null, hash: string): Screen {
   if (phase !== 'ready') return { name: phase };
   if (!me) return { name: 'loading' };
+  // Hiding it is not protection: the server refuses everyone else.
+  if (hash === '#/admin' && me.isAdmin) return { name: 'admin' };
   // Setup and revoked accounts have nothing else to open.
   if (me.state === 'setup' || me.state === 'revoked') return { name: me.state };
   const day = /^#\/log\/(\d{4}-\d{2}-\d{2})$/.exec(hash)?.[1];

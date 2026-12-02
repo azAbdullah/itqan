@@ -4,6 +4,7 @@ import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
 import { WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
 import type { AccountState, Config, LegacyRow, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
+import * as admin from './admin';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
 import { HttpError, json, sha256, type Deps, type Env } from './env';
@@ -64,6 +65,11 @@ export const ENDPOINTS: Endpoint[] = [
     method: 'POST', path: '/api/pledge', states: ['suspended', 'awaiting_approval'], fields: ['version'], keyed: true,
     action: (s, b, now) => s.pledge(integer(b.version, 1, 1e9), now),
   },
+  { method: 'GET', path: '/api/admin/overview', states: EVERYONE, admin: true, handle: admin.overview },
+  { method: 'POST', path: '/api/admin/invite', states: EVERYONE, admin: true, keyed: true, fields: ['email', 'action', 'reason'], handle: admin.invite },
+  { method: 'POST', path: '/api/admin/user', states: EVERYONE, admin: true, keyed: true, fields: ['userId', 'action', 'reason'], handle: admin.user },
+  { method: 'POST', path: '/api/admin/cancel', states: EVERYONE, admin: true, keyed: true, fields: ['userId', 'day', 'reason'], handle: admin.cancelMiss },
+  { method: 'POST', path: '/api/admin/publish', states: EVERYONE, admin: true, keyed: true, fields: ['kind', 'value', 'reason'], handle: admin.publish },
 ];
 
 function CONFIG_FIELDS(): string[] {

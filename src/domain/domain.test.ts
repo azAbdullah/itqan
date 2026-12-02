@@ -230,6 +230,11 @@ describe('standing', () => {
     expect(standing([...reopened].reverse(), '2026-01-26', monthOf))
       .toEqual(standing(reopened, '2026-01-26', monthOf));
   });
+  it('follows the order of events on the same day', () => {
+    const stop: StandingEvent = { type: 'suspended', day: '2026-01-02' }, open: StandingEvent = { type: 'reopened', day: '2026-01-02' };
+    expect(standing([stop, open], '2026-01-02', monthOf).suspendedSince).toBeNull();
+    expect(standing([stop, open, stop], '2026-01-02', monthOf).suspendedSince).toBe('2026-01-02');
+  });
   it('lets an admin suspend', () => {
     expect(standing([{ type: 'suspended', day: '2026-01-02' }], '2026-01-03', monthOf).suspendedSince)
       .toBe('2026-01-02');

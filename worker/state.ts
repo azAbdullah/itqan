@@ -34,14 +34,14 @@ interface PlanRecord {
   city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
   focus: string | null; focus_started: number; focus_left: number; next_focus: string | null; half_page: number | null;
 }
-interface EventRecord { kind: string; day: Day }
+export interface EventRecord { kind: string; day: Day }
 type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed' | 'suspension_started' | 'pledged'
-  | 'focus_asked' | 'focus_started' | 'focus_dropped' | 'focus_finished';
+  | 'suspended' | 'reopened' | 'miss_cancelled' | 'focus_asked' | 'focus_started' | 'focus_dropped' | 'focus_finished';
 interface NewEvent { at: number; kind: EventKind; day: Day; data: unknown }
 export interface Remembered { request_hash: string; status: number; response: string }
 
 const months = new Map<string, string>();
-function monthOf(day: Day, shift: -1 | 0 | 1): string {
+export function monthOf(day: Day, shift: -1 | 0 | 1): string {
   const key = `${day}${shift}`;
   let month = months.get(key);
   if (!month) {
@@ -91,7 +91,7 @@ export class UserState {
   private constructor(
     private readonly db: D1Database, private readonly userId: string, private readonly plan: PlanRecord,
     public last: DayRow | null, private readonly configs: { effective: Day; config: Config }[],
-    private readonly events: StandingEvent[], private readonly shift: -1 | 0 | 1,
+    private events: StandingEvent[], private readonly shift: -1 | 0 | 1,
     private readonly pauses: { started_at: number; ended_at: number | null }[],
     private readonly announcement: string | null, private readonly pledgeText: { version: number; text: string } | null,
     public readonly remembered: Remembered | null,
@@ -108,7 +108,7 @@ export class UserState {
            (SELECT max(effective_day) FROM configs WHERE user_id = ?1 AND effective_day <=
              (SELECT max(day) FROM days WHERE user_id = ?1)), '') ORDER BY effective_day`, userId),
       q(`SELECT kind, day FROM events WHERE user_id = ?
-           AND kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled')`, userId),
+           AND kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled') ORDER BY id`, userId),
       q('SELECT text FROM announcements WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1'),
       q('SELECT version, text FROM pledge_texts ORDER BY version DESC LIMIT 1'),
       q(`SELECT value FROM settings WHERE key = 'hijri_shift'`),
@@ -119,11 +119,10 @@ export class UserState {
     if (!plan) return null;
     const last = rows[1]![0] as DayRecord | undefined;
     const events = rows[3] as EventRecord[];
-    const cancelled = new Set(events.filter((e) => e.kind === 'miss_cancelled').map((e) => e.day));
     const shift = Number((rows[6]![0] as { value: string } | undefined)?.value ?? 0);
     return new UserState(db, userId, plan, last ? parseDay(last) : null,
       (rows[2] as { effective_day: Day; config: string }[]).map((c) => ({ effective: c.effective_day, config: JSON.parse(c.config) })),
-      toStanding(events, cancelled),
+      toStanding(events),
       shift === 1 || shift === -1 ? shift : 0,
       rows[8] as { started_at: number; ended_at: number | null }[],
       (rows[4]![0] as { text: string } | undefined)?.text ?? null,
@@ -492,6 +491,32 @@ export class UserState {
     this.record(now, 'pledged', this.programDay(now), { version, since });
   }
 
+  // --- the admin ---
+
+  adminSuspend(now: number): void {
+    if (!this.configs.length || this.currentStanding(now).suspendedSince !== null) throw new HttpError('conflict');
+    // An open day is stopped too, so it can never become a miss.
+    const day = this.last?.verdict === null ? this.last.day : this.programDay(now);
+    this.events.push({ type: 'suspended', day });
+    this.record(now, 'suspended', day);
+  }
+
+  adminReopen(now: number): void {
+    if (this.currentStanding(now).suspendedSince === null) throw new HttpError('conflict');
+    const day = this.programDay(now);
+    this.events.push({ type: 'reopened', day });
+    this.plan.pledge_for = null;
+    this.record(now, 'reopened', day);
+  }
+
+  /** The miss stays in the log; only the count of misses forgets it. */
+  adminCancelMiss(day: Day, now: number): void {
+    const kept = this.events.filter((e) => e.type !== 'missed' || e.day !== day);
+    if (kept.length === this.events.length) throw new HttpError('conflict');
+    this.events = kept;
+    this.record(now, 'miss_cancelled', day);
+  }
+
   // --- reading ---
 
   private today(now: number): Today | null {
@@ -538,7 +563,7 @@ export class UserState {
   }
 
   /** Throws an error that isRetryable() accepts when another writer came first. */
-  async commit(remember?: { key: string; hash: string; status: number; response: string; at: number }): Promise<void> {
+  async commit(remember?: { key: string; hash: string; status: number; response: string; at: number }, extra: D1PreparedStatement[] = []): Promise<void> {
     const q = (sql: string, ...args: unknown[]) => this.db.prepare(sql).bind(...args);
     const id = this.userId;
     const batch = [q('INSERT INTO version_guard (user_id, expected) VALUES (?, ?)', id, this.plan.version)];
@@ -594,7 +619,7 @@ export class UserState {
           VALUES (?, ?, ?, ?, ?, ?)`,
         id, remember.key, remember.hash, remember.status, remember.response, remember.at));
     }
-    await this.db.batch(batch);
+    await this.db.batch([...batch, ...extra]);
   }
 
   /** For a cron run that found nothing to do, so it does not return at once. */
@@ -604,7 +629,9 @@ export class UserState {
   }
 }
 
-function toStanding(events: EventRecord[], cancelled: Set<Day>): StandingEvent[] {
+/** Events in the order they happened; cancelled misses are left out. */
+export function toStanding(events: EventRecord[]): StandingEvent[] {
+  const cancelled = new Set(events.filter((e) => e.kind === 'miss_cancelled').map((e) => e.day));
   const out: StandingEvent[] = [];
   for (const e of events) {
     if (e.kind === 'missed' && !cancelled.has(e.day)) out.push({ type: 'missed', day: e.day });
