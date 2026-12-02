@@ -17,17 +17,6 @@ export function SignIn() {
       {code !== null && <Note tone="bad"><p>{Object.hasOwn(LOGIN_ERRORS, code) ? LOGIN_ERRORS[code] : 'لم يكتمل تسجيل الدخول. أعد المحاولة.'}</p></Note>}
       <div role="status">{s.notice && <Note tone={s.notice.tone}><p>{s.notice.text}</p></Note>}</div>
       <a class="btn b-main" href="/auth/login" onClick={() => store.forgetSaved()}>الدخول بحساب Google</a>
-      <section class="card">
-        <h2>ما يستطيع صاحب البرنامج رؤيته</h2>
-        <p>بياناتك محفوظة على خادم يديره صاحب البرنامج. <strong>يستطيع تقنيًا الاطلاع على كل ما فيها:</strong></p>
-        <ul>
-          <li>اسمك وبريدك كما يرسلهما Google.</li>
-          <li>مدينتك وإعدادات حفظك وما حفظته سابقًا.</li>
-          <li>أورادك ووقت تسجيل كل ورد، وأحكام أيامك وأعذارك وتعهداتك.</li>
-        </ul>
-        <p>لوحة المشرف تعرض ملخصًا فقط. لا يصل إلى الخادم ما تضعه من علامات وعدّادات على جهازك، ولا كلمة سر Google.</p>
-        <p>يمكنك تصدير بياناتك في أي وقت. لا تُحذف الحسابات من البرنامج.</p>
-      </section>
     </>
   );
 }

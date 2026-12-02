@@ -23,6 +23,8 @@ export interface Route {
   query?: readonly string[];
   /** Every write needs Origin and CSRF; keyed ones an idempotency key as well. */
   keyed?: boolean;
+  admin?: boolean;
+  maxBody?: number;
 }
 export interface Authorized { session: Session; body: Record<string, unknown>; key: string }
 
@@ -76,8 +78,8 @@ export async function checkCsrf(request: Request, env: Env, session: Session): P
   if (!await sameText(request.headers.get('X-CSRF-Token') ?? '', session.csrf)) throw new HttpError('forbidden');
 }
 
-async function readBody(request: Request, fields: readonly string[]): Promise<Record<string, unknown>> {
-  if (Number(request.headers.get('Content-Length') ?? 0) > MAX_BODY) throw new HttpError('too_large');
+async function readBody(request: Request, fields: readonly string[], max: number): Promise<Record<string, unknown>> {
+  if (Number(request.headers.get('Content-Length') ?? 0) > max) throw new HttpError('too_large');
   if (!/^application\/json(;|$)/i.test(request.headers.get('Content-Type') ?? '')) throw new HttpError('bad_request');
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -85,7 +87,7 @@ async function readBody(request: Request, fields: readonly string[]): Promise<Re
   while (reader) {
     const { done, value } = await reader.read();
     if (done) break;
-    if ((size += value.byteLength) > MAX_BODY) { await reader.cancel(); throw new HttpError('too_large'); }
+    if ((size += value.byteLength) > max) { await reader.cancel(); throw new HttpError('too_large'); }
     chunks.push(value);
   }
   const bytes = new Uint8Array(size);
@@ -119,8 +121,9 @@ export async function authorize(request: Request, env: Env, route: Route, now: n
       key = (request.headers.get('Idempotency-Key') ?? '').toLowerCase();
       if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(key)) throw new HttpError('bad_request');
     }
-    if (route.fields) body = await readBody(request, route.fields);
+    if (route.fields) body = await readBody(request, route.fields, route.maxBody ?? MAX_BODY);
   }
+  if (route.admin && !session.user.isAdmin) throw new HttpError('forbidden');
   return { session, body, key };
 }
 

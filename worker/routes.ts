@@ -3,7 +3,7 @@ import type { Day } from '../src/domain/dates';
 import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
 import { WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
+import type { AccountState, Config, LegacyRow, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
 import { HttpError, json, sha256, type Deps, type Env } from './env';
@@ -30,6 +30,15 @@ export const ENDPOINTS: Endpoint[] = [
   {
     method: 'POST', path: '/api/setup', states: ['setup'], fields: ['config', 'prior'], keyed: true,
     action: (s, b, now) => s.setup(parseConfig(b.config), parsePrior(b.prior), now),
+  },
+  { method: 'GET', path: '/api/legacy', states: READERS, handle: legacy },
+  {
+    method: 'POST', path: '/api/import', states: ['setup'], fields: ['config', 'source', 'rows'], keyed: true,
+    admin: true, maxBody: 512 * 1024,
+    action: async (s, b, now) => {
+      const rows = parseRows(b.rows);
+      s.importRecord(parseConfig(b.config), parseSource(b.source), rows, await sha256(JSON.stringify(rows)), now);
+    },
   },
   {
     method: 'POST', path: '/api/config', states: ['active'], keyed: true, fields: CONFIG_FIELDS(),
@@ -155,6 +164,39 @@ function parseRange(value: unknown): PriorRange {
   return { fromPage, toPage: integer(range.toPage, fromPage, PAGES) };
 }
 
+function parseSource(value: unknown): string {
+  if (typeof value !== 'string' || !/^[\p{L}\p{N} ._-]{1,60}$/u.test(value)) throw new HttpError('bad_request');
+  return value;
+}
+
+const ROW_FIELDS = ['day', 'status', 'programDay', 'time', 'hifz', 'rabt', 'review', 'repeat', 'detailsRead', 'dateInferred'];
+function parsePages(value: unknown): [number, number] | null {
+  if (value === null) return null;
+  if (!Array.isArray(value) || value.length !== 2) throw new HttpError('bad_request');
+  const from = integer(value[0], 1, PAGES);
+  return [from, integer(value[1], from, PAGES)];
+}
+/** Days strictly ascending; a done day may have no new pages, the others never have any. */
+function parseRows(value: unknown): LegacyRow[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 2000) throw new HttpError('bad_request');
+  let before = '';
+  return value.map((item): LegacyRow => {
+    const r = exactFields(item, ROW_FIELDS);
+    const day = parseDayField(r.day), status = oneOf(r.status, ['done', 'excused', 'missed'] as const);
+    if (day <= before) throw new HttpError('bad_request');
+    before = day;
+    const hifz = parsePages(r.hifz);
+    if (hifz && status !== 'done') throw new HttpError('bad_request');
+    if (r.time !== null && (typeof r.time !== 'string' || !/^([01]\d|2[0-3])(:[0-5]\d){2}$/.test(r.time))) throw new HttpError('bad_request');
+    if (typeof r.detailsRead !== 'boolean' || typeof r.dateInferred !== 'boolean') throw new HttpError('bad_request');
+    return {
+      day, status, programDay: r.programDay === null ? null : integer(r.programDay, 1, 100_000), time: r.time as string | null,
+      hifz, rabt: parsePages(r.rabt), review: parsePages(r.review),
+      repeat: r.repeat === null ? null : integer(r.repeat, 0, 1000), detailsRead: r.detailsRead, dateInferred: r.dateInferred,
+    };
+  });
+}
+
 function parsePrior(value: unknown): Unit[] {
   if (!Array.isArray(value) || value.length > 200) throw new HttpError('bad_request');
   const units = new Set<Unit>();
@@ -166,6 +208,11 @@ function parsePrior(value: unknown): Unit[] {
 }
 
 // --- reading ---
+
+async function legacy(env: Env, { session }: Authorized): Promise<Response> {
+  const { results } = await env.DB.prepare('SELECT data FROM legacy WHERE user_id = ? ORDER BY day DESC').bind(session.user.id).all<{ data: string }>();
+  return json(`{"rows":[${results.map((r) => r.data).join(',')}]}`);
+}
 
 async function log(env: Env, { session }: Authorized, url: URL): Promise<Response> {
   const raw = url.searchParams.getAll('before');

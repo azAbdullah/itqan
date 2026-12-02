@@ -6,6 +6,14 @@ import { DRAFT_PREFIX, keysWith, type KV } from './storage';
 export interface Draft { checks: Record<string, true>; counts: Record<string, number> }
 
 export const TARGET: Partial<Record<WirdKind, number>> = { repeat: 5, hifz: 40 };
+/** What comes before repeating the new page. Marks on this device, like every draft. */
+export const HIFZ_STEPS = [
+  { id: 'listen', label: 'الاستماع إلى القارئ', hint: '٣ مرات' },
+  { id: 'tafsir', label: 'قراءة التفسير', hint: 'مرة' },
+  { id: 'attempt', label: 'محاولة الحفظ الأولى', hint: 'بطريقتك' },
+  { id: 'record', label: 'تسجيل الحفظ', hint: '٣ مرات' },
+] as const;
+export const stepKey = (id: string): string => `hifz:step:${id}`;
 const MAX_COUNT = 999;
 
 export const draftKey = (user: string, day: Day): string => `${DRAFT_PREFIX}${encodeURIComponent(user)}:${day}`;

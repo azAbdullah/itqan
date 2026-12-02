@@ -32,6 +32,15 @@ export interface Today {
   canComplete: boolean;
 }
 
+/** One day of another program, kept exactly as it was there. */
+export interface LegacyRow {
+  day: Day; status: 'done' | 'excused' | 'missed';
+  programDay: number | null; time: string | null;
+  /** Inclusive page ranges; null means none, or not read. */
+  hifz: [number, number] | null; rabt: [number, number] | null; review: [number, number] | null;
+  repeat: number | null; detailsRead: boolean; dateInferred: boolean;
+}
+
 export interface FocusState {
   current: Focus | null;
   /** Pages of the choice still to memorize. */
@@ -81,6 +90,8 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/focus    {focus}          -> Me (from the next fresh day; null is page order)
  * POST   /api/pledge   {version}         -> Me (awaits admin approval)
  * GET    /api/log?before=YYYY-MM-DD      -> {days: LogDay[], next: Day | null}
+ * GET    /api/legacy                     -> {rows: LegacyRow[]} (newest first)
+ * POST   /api/import   {config, source, rows} -> Me (admin, instead of setup; keeps real memorization days)
  * GET    /api/export                     -> JSON file of everything the user owns
  * GET    /auth/login, GET /auth/callback, POST /auth/logout
  *
@@ -90,6 +101,7 @@ export interface ApiError { error: ErrorCode }
 export interface DoneBody { day: Day; wird: WirdKind }
 export interface ExcuseBody { day: Day }
 export interface CompleteBody { day: Day }
+export interface ImportBody { config: Config; source: string; rows: LegacyRow[] }
 export interface FocusBody { focus: Focus | null }
 export interface PledgeBody { version: number }
 export interface SetupBody { config: Config; prior: PriorRange[] }

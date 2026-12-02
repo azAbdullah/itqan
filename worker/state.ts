@@ -4,7 +4,7 @@ import { focusPages, type Focus } from '../src/domain/quran';
 import { standing, type Standing, type StandingEvent } from '../src/domain/standing';
 import { canComplete, canExcuse, judge, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
 import { freshAssignment, memorize, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, FocusState, LogVerdict, Me, Today } from '../src/shared/api';
+import type { AccountState, Config, FocusState, LegacyRow, LogVerdict, Me, Today } from '../src/shared/api';
 import type { User } from './authorize';
 import { cityById } from './cities';
 import { HttpError } from './env';
@@ -86,6 +86,7 @@ export class UserState {
   private newMemorized: { unit: Unit; on: Day | null }[] = [];
   private newConfig: { effective: Day; config: Config; at: number } | null = null;
   private memorizedMap: Map<Unit, Day | null> | null = null;
+  private newImport: { id: string; source: string; fingerprint: string; at: number; rows: LegacyRow[] } | null = null;
 
   private constructor(
     private readonly db: D1Database, private readonly userId: string, private readonly plan: PlanRecord,
@@ -313,6 +314,29 @@ export class UserState {
     this.memorizedMap = new Map(prior.map((unit) => [unit, null]));
     this.plan.memorized_count = prior.length;
     this.record(now, 'setup', day, { config, prior: prior.length });
+  }
+
+  /** Like setup, with the days the pages were really memorized on elsewhere. */
+  importRecord(config: Config, source: string, rows: LegacyRow[], fingerprint: string, now: number): void {
+    const today = programDay(now, placeOf(config));
+    if (rows.some((r) => r.day >= today)) throw new HttpError('bad_request');
+    // Everything is checked before anything changes: a refusal is committed too.
+    const seen = new Map<Unit, Day>();
+    for (const r of rows) {
+      if (r.status !== 'done' || !r.hifz) continue;
+      for (let u = r.hifz[0] * 2 - 1; u <= r.hifz[1] * 2; u++) {
+        if (seen.has(u)) throw new HttpError('bad_request');
+        seen.set(u, r.day);
+      }
+    }
+    this.setup(config, [], now);
+    this.newMemorized = [...seen].map(([unit, on]) => ({ unit, on }));
+    this.memorizedMap = new Map(seen);
+    this.plan.memorized_count = seen.size;
+    // Only the last day's pages still wait for their repeat.
+    const last = rows[rows.length - 1]!;
+    this.plan.pending_repeat = JSON.stringify(last.status === 'done' ? [...seen].filter(([, on]) => on === last.day).map(([u]) => u) : []);
+    this.newImport = { id: crypto.randomUUID(), source, fingerprint, at: now, rows };
   }
 
   changeConfig(config: Config, now: number, cityInterval: number): void {
@@ -552,6 +576,13 @@ export class UserState {
       batch.push(q(`INSERT INTO memorized (user_id, unit, on_day)
           SELECT ?, json_extract(value, '$.unit'), json_extract(value, '$.on') FROM json_each(?)`,
         id, JSON.stringify(this.newMemorized)));
+    }
+    if (this.newImport) {
+      const i = this.newImport;
+      batch.push(q(`INSERT INTO imports (id, user_id, source, fingerprint, status, created_at) VALUES (?, ?, ?, ?, 'approved', ?)`,
+        i.id, id, i.source, i.fingerprint, i.at));
+      batch.push(q(`INSERT INTO legacy (import_id, row_no, user_id, day, data)
+          SELECT ?, key, ?, json_extract(value, '$.day'), value FROM json_each(?)`, i.id, id, JSON.stringify(i.rows)));
     }
     if (this.newConfig) {
       batch.push(q(`INSERT INTO configs (user_id, effective_day, config, created_at) VALUES (?, ?, ?, ?)

@@ -44,6 +44,44 @@ describe('setup and opening', () => {
 
 });
 
+describe('importing a record', () => {
+  const row = (day: string, status: string, hifz: number[] | null = null) => ({
+    day, status, programDay: null, time: null, hifz, rabt: null, review: null, repeat: null, detailsRead: false, dateInferred: false,
+  });
+  const rows = [row('2026-10-26', 'done', [1, 3]), row('2026-11-01', 'done', [4, 4]), row('2026-11-02', 'done', [5, 5]),
+    row('2026-11-06', 'missed'), row('2026-12-01', 'excused')];
+  const admin = async () => { const w = new World(), u = await w.user('a', 'admin-sub'); return { w, u }; };
+  const send = (u: { post: (p: string, b: unknown) => Promise<{ status: number; body: any }> }, r: unknown = rows) => u.post('/api/import', { config: CONFIG, source: 'tikrar', rows: r });
+
+  it('keeps real memorization days, so rabt and review are right on the first day', async () => {
+    const { w, u } = await admin();
+    const me = (await send(u)).body;
+    expect(me).toMatchObject({ state: 'active', memorizedUnits: 10, misses: [], chancesLeft: 4 });
+    expect(me.today).toMatchObject({ day: D, repeat: [], rabt: [9, 10], hifz: [11, 12] });
+    expect(me.today.review.map((i: { unit: number }) => i.unit)).toEqual([1, 2]);
+    expect((await u.get('/api/legacy')).body.rows.map((r: { day: string }) => r.day)).toEqual([...rows].reverse().map((r) => r.day));
+    expect(w.sql('SELECT status FROM imports')).toEqual([{ status: 'approved' }]);
+    expect((await u.get('/api/export')).body.legacy).toHaveLength(5);
+  });
+  it('asks to repeat the pages of yesterday', async () => {
+    const { u } = await admin();
+    expect((await send(u, [...rows.slice(0, 4), row('2026-12-01', 'done', [6, 6])])).body.today).toMatchObject({ repeat: [11, 12], rabt: [9, 10] });
+  });
+  it('is for the admin only, once, and never over days of this program', async () => {
+    const w = new World(), other = await w.user('b');
+    expect((await send(other)).body).toEqual({ error: 'forbidden' });
+    const { u } = await admin();
+    for (const bad of [[], [rows[1], rows[0]], [rows[0], rows[0]], [row(D, 'done', [1, 1])], [row('2026-11-01', 'missed', [1, 1])],
+      [row('2026-11-01', 'done', [2, 1])], [row('2026-11-01', 'done', [1, 605])], [row('2026-11-01', 'x')], [{ ...rows[0], extra: 1 }],
+      [rows[0], row('2026-11-01', 'done', [3, 4])]]) {
+      expect((await send(u, bad)).body).toEqual({ error: 'bad_request' });
+    }
+    expect((await u.me()).state).toBe('setup');
+    expect((await send(u)).status).toBe(200);
+    expect((await send(u)).status).toBe(400);
+  });
+});
+
 describe('surah commitment', () => {
   const NAS = { kind: 'surah', number: 114 }, ALA = { kind: 'surah', number: 87 }, MULK = { kind: 'surah', number: 67 };
   async function begin(dailyUnits = 2) {

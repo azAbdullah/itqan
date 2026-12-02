@@ -5,7 +5,7 @@ import type { ReviewItem } from '../../domain/wird';
 import type { LogVerdict, Me, Today as TodayData } from '../../shared/api';
 import { Button, Dialog, Icon, Note, Title, useApp, Verdict } from '../components';
 import { boundaryDelay, deadline } from '../lib/clock';
-import { addCount, draftKey, loadDraft, markKey, TARGET, toggleCheck, type Draft } from '../lib/drafts';
+import { addCount, draftKey, HIFZ_STEPS, loadDraft, markKey, stepKey, TARGET, toggleCheck, type Draft } from '../lib/drafts';
 import { amount, asItems, dateTime, dayName, duration, formatRanges, groupPages, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
 import { todayView, WIRD_NAME, WIRD_ORDER } from '../lib/view';
@@ -95,6 +95,7 @@ function Wird({ wird, today, d, locked }: { wird: WirdKind; today: TodayData; d:
   const excused = wird === 'hifz' && today.excuseAt !== null && doneAt === undefined;
   const marked = pages.filter((p) => d.draft.checks[markKey(wird, pageKey(p))]).length;
   const name = WIRD_NAME[wird];
+  const stepsLeft = wird === 'hifz' ? HIFZ_STEPS.filter((x) => !d.draft.checks[stepKey(x.id)]).length : 0;
 
   if (items.length === 0) return <section class="card wird empty"><h2>{name}</h2><p>لا يوجد اليوم</p></section>;
   return (
@@ -110,6 +111,16 @@ function Wird({ wird, today, d, locked }: { wird: WirdKind; today: TodayData; d:
       <p class="hint">{amount(items)}{target ? `، التكرار ${num(target)} لكل صفحة` : ''}</p>
       {!locked && doneAt === undefined && (
         <>
+          {wird === 'hifz' && (
+            <fieldset class="steps">
+              <legend>خطوات الحفظ قبل التكرار</legend>
+              <ul class="marks">
+                {HIFZ_STEPS.map((x) => (
+                  <li key={x.id}><label class="mark"><input type="checkbox" checked={!!d.draft.checks[stepKey(x.id)]} onChange={() => d.toggle(stepKey(x.id))} /><span>{x.label} <span class="hint">({x.hint})</span></span></label></li>
+                ))}
+              </ul>
+            </fieldset>
+          )}
           <details class="drafts" open={pages.length <= 4}>
             <summary>علاماتي على هذا الجهاز ({num(marked)} من {num(pages.length)})</summary>
             <p class="hint">مسودة للمساعدة فقط، ليست تسجيلًا.</p>
@@ -126,8 +137,9 @@ function Wird({ wird, today, d, locked }: { wird: WirdKind; today: TodayData; d:
               })}
             </ul>
           </details>
-          <Button kind={excused ? 'plain' : 'main'} busy={s.busy === 'done' && s.busyWird === wird} disabled={!store.canWrite}
+          <Button kind={excused ? 'plain' : 'main'} busy={s.busy === 'done' && s.busyWird === wird} disabled={!store.canWrite || stepsLeft > 0}
             onClick={() => void store.write({ type: 'done', day: today.day, wird })}>تم: {name}</Button>
+          {stepsLeft > 0 && <p class="hint">علّم خطوات الحفظ أولًا، بقي {num(stepsLeft)}.</p>}
         </>
       )}
       {counter !== null && counter < pages.length && <Counter wird={wird} items={items} start={counter} d={d} onClose={() => setCounter(null)} />}

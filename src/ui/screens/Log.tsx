@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { WirdKind } from '../../domain/verdict';
-import type { LogDay, LogVerdict } from '../../shared/api';
+import type { LegacyRow, LogDay, LogVerdict } from '../../shared/api';
 import { Button, Field, Note, Title, useApp, Verdict } from '../components';
 import { amount, asItems, dateTime, dayName, formatRanges, groupPages, num, pageLabel, parseNum } from '../lib/format';
 import { call } from '../lib/http';
@@ -42,6 +42,42 @@ export function useLog(user: string, version: string): LogState {
     more: () => load(st.next, st.days),
     reload: () => load(null, []),
   };
+}
+
+/** Days from the earlier program, shown as they were there. */
+function Legacy() {
+  const { store, s } = useApp();
+  const [rows, setRows] = useState<LegacyRow[] | null>(null);
+  useEffect(() => {
+    if (!s.online) return;
+    let live = true;
+    void call(store.deps.fetch, { method: 'GET', path: '/api/legacy' }).then((r) => {
+      const list = r.kind === 'ok' ? (r.data as { rows?: LegacyRow[] } | null)?.rows : null;
+      if (live && Array.isArray(list)) setRows(list);
+    });
+    return () => { live = false; };
+  }, [s.online, store]);
+  if (!rows?.length) return null;
+  const range = (p: [number, number] | null) => (p ? (p[0] === p[1] ? num(p[0]) : `${num(p[0])}–${num(p[1])}`) : null);
+  const count = (x: LegacyRow['status']) => num(rows.filter((r) => r.status === x).length);
+  return (
+    <details class="card">
+      <summary>سجل مستورد من برنامج سابق ({num(rows.length)} يومًا)</summary>
+      <p class="hint">إتمام {count('done')}، إتمام بعذر {count('excused')}، تفريط {count('missed')}. كما كانت هناك، ولا تُحتسب في التوقيف.</p>
+      <ul class="days">
+        {rows.map((r) => (
+          <li key={r.day} class="card day">
+            <span class="day-name">{dayName(r.day)}</span>
+            <Verdict verdict={r.status} />
+            <span class="hint">
+              {[r.hifz && `الحفظ: ${range(r.hifz)}`, r.rabt && `الربط: ${range(r.rabt)}`, r.review && `المراجعة: ${range(r.review)}`,
+                r.time && `الوقت المسجّل: ${r.time.replace(/\d/g, (c) => num(Number(c)))}`, r.dateInferred && 'التاريخ مستنتج'].filter(Boolean).join('، ')}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 const FILTERS: (LogVerdict | 'all')[] = ['all', 'done', 'caught_up', 'excused', 'missed', 'suspended'];
@@ -94,6 +130,7 @@ export function Log({ log }: { log: LogState }) {
       {log.started && !log.loading && !log.error && shown.length === 0 && !bad && <p class="center">{filtering ? 'لا نتائج في الأيام المحمّلة.' : 'لا أيام في السجل بعد.'}</p>}
       {log.loading && <p class="center" role="status">جارٍ تحميل السجل…</p>}
       {log.next && !log.error && <Button disabled={log.loading || !online} onClick={() => void log.more()}>{filtering ? 'تابع البحث في الأيام الأقدم' : 'عرض أيام أقدم'}</Button>}
+      <Legacy />
     </>
   );
 }

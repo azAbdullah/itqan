@@ -14,9 +14,10 @@ const LOCAL = { APP_ORIGIN: 'http://localhost:8787', DEV_LOGIN: 'allow-localhost
 const WRITES: [string, string, object][] = [
   ['POST', '/api/setup', { config: CONFIG, prior: [] }], ['POST', '/api/config', CONFIG],
   ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D }],
-  ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }], ['POST', '/api/pledge', { version: 1 }],
+  ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }],
+  ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
 ];
-const READS = ['/api/me', '/api/log', '/api/export'];
+const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export'];
 const TABLES = ['users', 'plan_state', 'configs', 'days', 'memorized', 'events', 'idempotency'];
 
 async function ready() {
