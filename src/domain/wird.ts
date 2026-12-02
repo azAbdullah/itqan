@@ -6,7 +6,9 @@ export type Unit = number;
 export const PAGES = 604;
 export const UNITS = PAGES * 2;
 export const RABT_DAYS = 30;
-export const REVIEW_DAYS = 7;
+/** Length of a review cycle before khatm; after it the ahzab of the Companions take seven days. */
+export const REVIEW_DAYS = 6;
+export const TAHZIB_DAYS = 7;
 export const pageOf = (unit: Unit): number => Math.ceil(unit / 2);
 
 /** A page two ahzab share is read only up to, or only from, the surah boundary. */
@@ -34,9 +36,9 @@ const HIZB_START = [1, 106, 208, 282, 367, 446, 518];
 const SHARED_PAGE = 106;
 
 export function tahzib(index: number): ReviewItem[] {
-  if (!Number.isInteger(index) || index < 0 || index >= REVIEW_DAYS) throw new Error('Invalid hizb');
+  if (!Number.isInteger(index) || index < 0 || index >= TAHZIB_DAYS) throw new Error('Invalid hizb');
   const from = HIZB_START[index]!;
-  const to = index === REVIEW_DAYS - 1 ? PAGES : HIZB_START[index + 1]! - 1;
+  const to = index === TAHZIB_DAYS - 1 ? PAGES : HIZB_START[index + 1]! - 1;
   const items: ReviewItem[] = [];
   const add = (page: number, segment?: 'before' | 'after') => {
     for (const unit of [page * 2 - 1, page * 2]) items.push(segment ? { unit, segment } : { unit });
@@ -46,7 +48,7 @@ export function tahzib(index: number): ReviewItem[] {
   return items;
 }
 
-/** Splits into 7 near-equal parts without splitting a page across days. */
+/** Splits into near-equal parts without splitting a page across days. */
 export function splitEvenly(units: Unit[]): Unit[][] {
   const sorted = [...units].sort((a, b) => a - b);
   const pages = [...new Set(sorted.map(pageOf))];
@@ -88,25 +90,28 @@ export function freshAssignment(plan: Plan, day: Day): { assignment: Assignment;
   const repeat = [...plan.pendingRepeat].filter(ready).sort(asc);
   const repeating = new Set(repeat);
   const waiting = new Set([...plan.pendingRepeat].filter((u) => !repeating.has(u)));
-  // Days compare as text, which is far cheaper than parsing up to 1208 dates.
-  const rabtFrom = addDays(day, -RABT_DAYS);
-  const rabt: Unit[] = [], old: Unit[] = [];
+  // Thirty days, the day of memorization included. Days compare as text, which is far
+  // cheaper than parsing up to 1208 dates.
+  const rabtFrom = addDays(day, 1 - RABT_DAYS);
+  const linked: Unit[] = [], old: Unit[] = [];
   for (const [u, on] of plan.memorized) {
     if (repeating.has(u) || waiting.has(u)) continue;
     if (on !== null && on >= day) continue;
-    (on !== null && on >= rabtFrom ? rabt : old).push(u);
+    (on !== null && on > rabtFrom ? linked : old).push(u);
   }
-  rabt.sort(asc);
 
   const complete = plan.memorized.size === UNITS;
   let cycle = plan.cycle;
-  if (!cycle || cycle.next >= REVIEW_DAYS) {
+  if (!cycle || cycle.next >= (cycle.kind === 'even' ? cycle.parts.length : TAHZIB_DAYS)) {
     cycle = complete ? { kind: 'tahzib', next: 0 } : { kind: 'even', next: 0, parts: splitEvenly(old) };
   }
-  const oldSet = new Set(old);
+  // Pages move from rabt to review together when a cycle starts; until then they stay in
+  // rabt, so no page is ever in neither.
+  const reviewed = new Set(cycle.kind === 'even' ? cycle.parts.flat() : old);
+  const rabt = [...linked, ...old].filter((u) => !reviewed.has(u)).sort(asc);
   const review: ReviewItem[] = cycle.kind === 'even'
     ? cycle.parts[cycle.next]!.map((unit) => ({ unit }))
-    : tahzib(cycle.next).filter((i) => oldSet.has(i.unit));
+    : tahzib(cycle.next).filter((i) => reviewed.has(i.unit));
 
   const hifz = nextHifz(plan.memorized, plan.focus, plan.dailyUnits);
   return {

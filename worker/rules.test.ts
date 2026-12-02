@@ -149,7 +149,7 @@ describe('importing a record', () => {
   const row = (day: string, status: string, hifz: number[] | null = null) => ({
     day, status, programDay: null, time: null, hifz, rabt: null, review: null, repeat: null, detailsRead: false, dateInferred: false,
   });
-  const rows = [row('2026-10-26', 'done', [1, 3]), row('2026-11-01', 'done', [4, 4]), row('2026-11-02', 'done', [5, 5]),
+  const rows = [row('2026-10-26', 'done', [1, 3]), row('2026-11-01', 'done', [4, 4]), row('2026-11-05', 'done', [5, 5]),
     row('2026-11-06', 'missed'), row('2026-12-01', 'excused')];
   const admin = async () => { const w = new World(), u = await w.user('a', 'admin-sub'); return { w, u }; };
   const send = (u: { post: (p: string, b: unknown) => Promise<{ status: number; body: any }> }, r: unknown = rows) => u.post('/api/import', { config: CONFIG, source: 'tikrar', rows: r });

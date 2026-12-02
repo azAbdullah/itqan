@@ -124,21 +124,51 @@ describe('wirds', () => {
   it('matches the agreed example', () => {
     const { assignment: x } = freshAssignment(hundred(), '2026-12-02');
     expect(pages(x.repeat)).toEqual([100]);
-    expect(pages(x.rabt)).toEqual(Array.from({ length: 29 }, (_, i) => 71 + i));
-    expect(pages(x.review.map((i) => i.unit))).toHaveLength(10);
+    expect(pages(x.rabt)).toEqual(Array.from({ length: 27 }, (_, i) => 73 + i));
+    expect(pages(x.review.map((i) => i.unit))).toHaveLength(12);
     expect(pages(x.hifz)).toEqual([101]);
+  });
+  it('moves pages from rabt to review together, when a review cycle starts', () => {
+    // The real sequence of another program: page 9 is 30 days old on the first day, page 10 is not.
+    let plan = emptyPlan();
+    for (let p = 1; p <= 9; p++) plan = memorize(plan, page(p), '2026-10-31');
+    for (let p = 10; p <= 26; p++) plan = memorize(plan, page(p), '2026-11-01');
+    plan = { ...plan, pendingRepeat: new Set() };
+    const seen: [number[], number[]][] = [];
+    for (let i = 0; i < 7; i++) {
+      const r = freshAssignment(plan, addDays('2026-11-29', i));
+      seen.push([pages(r.assignment.rabt), pages(r.assignment.review.map((x) => x.unit))]);
+      plan = r.plan;
+    }
+    expect(seen.map(([, r]) => r)).toEqual([[1, 2], [3, 4], [5, 6], [7], [8], [9], [1, 2, 3, 4, 5]]);
+    for (const [r] of seen.slice(0, 6)) expect(r).toEqual(Array.from({ length: 17 }, (_, i) => 10 + i));
+    expect(seen[6]![0]).toEqual([]);
+  });
+  it('leaves no memorized page out of both rabt and review for a whole cycle', () => {
+    let plan = emptyPlan(), day = '2026-01-01';
+    let covered = new Set<Unit>(), known: Unit[] = [];
+    for (let i = 0; i < 400; i++, day = addDays(day, 1)) {
+      const starts = !plan.cycle || plan.cycle.next >= 6;
+      if (starts) {
+        for (const u of known) expect(covered.has(u)).toBe(true);
+        covered = new Set(); known = [...plan.memorized.keys()].filter((u) => !plan.pendingRepeat.has(u));
+      }
+      const r = freshAssignment(plan, day);
+      for (const u of [...r.assignment.rabt, ...r.assignment.repeat, ...r.assignment.review.map((x) => x.unit)]) covered.add(u);
+      plan = memorize(r.plan, r.assignment.hifz, day);
+    }
   });
   it('makes a page leaving rabt wait for the next review cycle', () => {
     let plan = hundred();
     const seen: number[][] = [];
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 7; i++) {
       const day = addDays('2026-12-02', i), r = freshAssignment(plan, day);
       seen.push(pages(r.assignment.review.map((x) => x.unit)));
       plan = memorize(r.plan, r.assignment.hifz, day);
     }
-    expect(seen.slice(0, 7).flat()).toEqual(Array.from({ length: 70 }, (_, i) => i + 1));
-    expect(seen[7]![0]).toBe(1);
-    expect(seen[7]).toHaveLength(11);
+    expect(seen.slice(0, 6).flat()).toEqual(Array.from({ length: 72 }, (_, i) => i + 1));
+    expect(seen[6]![0]).toBe(1);
+    expect(seen[6]).toHaveLength(13);
   });
   it('repeats a morning catch-up the day after it was really memorized', () => {
     const plan = memorize(emptyPlan(), page(1), '2026-12-02');
@@ -164,11 +194,11 @@ describe('wirds', () => {
     for (const p of [82, 83]) add(p, '2026-11-25');
     plan = { ...plan, pendingRepeat: new Set() };
     const at = (day: string) => freshAssignment(plan, day).assignment;
-    expect(pages(at('2026-12-01').rabt)).toEqual([1, 2, 3, 82, 83, 562, 563]);
-    expect(pages(at('2026-12-02').rabt)).toEqual([1, 2, 3, 82, 83]);
-    expect(pages(at('2026-12-02').review.map((i) => i.unit))).toEqual([562]);
-    const parts = freshAssignment(plan, '2027-01-30').plan.cycle;
-    expect(parts?.kind === 'even' && pages(parts.parts.flat())).toEqual([1, 2, 3, 82, 83, 562, 563]);
+    expect(pages(at('2026-11-29').rabt)).toEqual([1, 2, 3, 82, 83, 562, 563]);
+    expect(pages(at('2026-11-30').rabt)).toEqual([1, 2, 3, 82, 83]);
+    expect(pages(at('2026-11-30').review.map((i) => i.unit))).toEqual([562]);
+    const cycle = freshAssignment(plan, '2027-01-30').plan.cycle;
+    expect(cycle?.kind === 'even' && pages(cycle.parts.flat())).toEqual([1, 2, 3, 82, 83, 562, 563]);
   });
   it('splits evenly, completely, and never splits a page', () => {
     fc.assert(fc.property(fc.uniqueArray(fc.integer({ min: 1, max: UNITS })), (units) => {
@@ -189,10 +219,10 @@ describe('wirds', () => {
     const memorized = new Map<Unit, string | null>(everything.map((u) => [u, null]));
     for (const u of page(604)) memorized.set(u, '2026-12-01');
     const plan: Plan = { ...emptyPlan(), memorized, cycle: { kind: 'tahzib', next: 6 } };
-    const during = freshAssignment(plan, '2026-12-31').assignment;
+    const during = freshAssignment(plan, '2026-12-29').assignment;
     expect(pages(during.rabt)).toEqual([604]);
     expect(pages(during.review.map((i) => i.unit)).at(-1)).toBe(603);
-    const after = freshAssignment(plan, '2027-01-01').assignment;
+    const after = freshAssignment(plan, '2026-12-30').assignment;
     expect(after.rabt).toEqual([]);
     expect(pages(after.review.map((i) => i.unit)).at(-1)).toBe(604);
   });
