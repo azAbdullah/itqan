@@ -7,6 +7,7 @@ import { call, message, type Fetch } from './lib/http';
 import { Intentions, intentionId } from './lib/intentions';
 import { parseLog } from './lib/log';
 import { clearAll, isMe, loadMe, ME_KEY, saveMe, userId, type KV } from './lib/storage';
+import type { Focus } from '../domain/quran';
 import type { Phase } from './lib/view';
 
 export type Write =
@@ -14,6 +15,7 @@ export type Write =
   | { type: 'config'; config: Config }
   | { type: 'done'; day: Day; wird: WirdKind }
   | { type: 'excuse' | 'complete'; day: Day }
+  | { type: 'focus'; focus: Focus | null }
   | { type: 'pledge'; version: number };
 
 export interface Notice { tone: 'ok' | 'bad' | 'warn'; text: string }
@@ -49,6 +51,7 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'done': return post('/api/done', { day: w.day, wird: w.wird });
     case 'excuse': return post('/api/excuse', { day: w.day });
     case 'complete': return post('/api/complete', { day: w.day });
+    case 'focus': return post('/api/focus', { focus: w.focus });
     case 'pledge': return post('/api/pledge', { version: w.version });
   }
 }
@@ -65,6 +68,7 @@ export function isRecorded(w: Write, me: Me): boolean {
     case 'done': return t?.day === w.day && t.doneAt[w.wird] !== undefined;
     case 'excuse': return t?.day === w.day && t.excuseAt !== null;
     case 'complete': return t?.day === w.day && closedVerdict(t.verdict) !== null;
+    case 'focus': return JSON.stringify(me.focus.next ? me.focus.next.focus : me.focus.current) === JSON.stringify(w.focus);
     case 'pledge': return me.state === 'awaiting_approval' || me.state === 'active';
   }
 }
@@ -74,6 +78,7 @@ const SAVED: Partial<Record<Write['type'], string>> = {
   config: 'حُفظت الإعدادات على الخادم، وتسري من يوم البرنامج التالي.',
   done: 'سجّل الخادم الورد.',
   excuse: 'سُجّل العذر. بقي أن تضغط «إتمام» قبل الظهر.',
+  focus: 'حفظ الخادم اختيارك، ويسري من ورد اليوم التالي.',
   pledge: 'وصل تعهدك إلى الخادم.',
 };
 

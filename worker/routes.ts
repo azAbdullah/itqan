@@ -1,5 +1,6 @@
 import type { Method } from '../src/domain/clock';
 import type { Day } from '../src/domain/dates';
+import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
 import { WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
 import type { AccountState, Config, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
@@ -47,13 +48,17 @@ export const ENDPOINTS: Endpoint[] = [
     action: (s, b, now) => s.complete(parseDayField(b.day), now),
   },
   {
+    method: 'POST', path: '/api/focus', states: ['active'], fields: ['focus'], keyed: true,
+    action: (s, b, now) => s.chooseFocus(parseFocus(b.focus), now),
+  },
+  {
     method: 'POST', path: '/api/pledge', states: ['suspended', 'awaiting_approval'], fields: ['version'], keyed: true,
     action: (s, b, now) => s.pledge(integer(b.version, 1, 1e9), now),
   },
 ];
 
 function CONFIG_FIELDS(): string[] {
-  return ['cityId', 'method', 'fajrAdjust', 'dhuhrAdjust', 'dailyUnits', 'focus'];
+  return ['cityId', 'method', 'fajrAdjust', 'dhuhrAdjust', 'dailyUnits'];
 }
 
 export async function handleApi(request: Request, url: URL, env: Env, deps: Deps): Promise<Response> {
@@ -133,8 +138,15 @@ function parseConfig(value: unknown): Config {
   return {
     cityId: c.cityId, method: oneOf(c.method, METHODS),
     fajrAdjust: integer(c.fajrAdjust, -30, 30), dhuhrAdjust: integer(c.dhuhrAdjust, -30, 30),
-    dailyUnits: c.dailyUnits, focus: c.focus === null ? null : parseRange(c.focus),
+    dailyUnits: c.dailyUnits,
   };
+}
+
+function parseFocus(value: unknown): Focus | null {
+  if (value === null) return null;
+  const f = exactFields(value, ['kind', 'number']);
+  const kind = oneOf(f.kind, ['surah', 'juz'] as const);
+  return { kind, number: integer(f.number, 1, kind === 'surah' ? SURAHS.length : JUZ_START.length) };
 }
 
 function parseRange(value: unknown): PriorRange {

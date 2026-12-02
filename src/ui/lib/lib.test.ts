@@ -18,7 +18,8 @@ const today = (over: Partial<Today> = {}): Today => ({
 });
 const me = (over: Partial<Me> = {}): Me => ({
   serverNow: 0, csrf: 'secret', name: 'n', email: 'A@x.test', isAdmin: false, state: 'active', config: null, today: today(),
-  misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0, ...over,
+  misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0,
+  focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, ...over,
 });
 
 describe('format', () => {
@@ -176,9 +177,9 @@ describe('setup', () => {
     expect([countPages(input), covers(input, { fromPage: 3, toPage: 18 }), covers(input, { fromPage: 3, toPage: 21 })]).toEqual([20, true, false]);
   });
   it('checks the config and the city list', () => {
-    const c = { cityId: 'x', method: 'Egyptian' as const, fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2 as const, focus: null };
+    const c = { cityId: 'x', method: 'Egyptian' as const, fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2 as const };
     expect(checkConfig(c)).toEqual({});
-    expect(Object.keys(checkConfig({ ...c, cityId: '', focus: { fromPage: 9, toPage: 605 }, fajrAdjust: 31 })).sort()).toEqual(['cityId', 'fajrAdjust', 'focus']);
+    expect(Object.keys(checkConfig({ ...c, cityId: '', fajrAdjust: 31 })).sort()).toEqual(['cityId', 'fajrAdjust']);
     expect(parseCities([{ id: 'a', name: 'b', method: 'Dubai', latitude: 1 }, { id: 'a', name: 'b', method: 'toString' }])).toHaveLength(1);
     expect(parseCities({})).toBeNull();
   });

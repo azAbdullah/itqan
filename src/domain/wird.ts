@@ -1,4 +1,5 @@
 import { addDays, type Day } from './dates';
+import { focusPages, type Focus } from './quran';
 
 /** Half a mushaf page: page p is units 2p-1 and 2p (604-page Madani mushaf). */
 export type Unit = number;
@@ -17,8 +18,8 @@ export interface Assignment { repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]
 export type Cycle = { kind: 'even'; next: number; parts: Unit[][] } | { kind: 'tahzib'; next: number };
 
 export interface Plan {
-  /** Units in memorization order. */
-  order: Unit[];
+  /** The chosen surah or juz; null means page order. */
+  focus: Focus | null;
   dailyUnits: number;
   /** Actual memorization day; null means memorized before using the app. */
   memorized: Map<Unit, Day | null>;
@@ -57,6 +58,28 @@ export function splitEvenly(units: Unit[]): Unit[][] {
   });
 }
 
+/**
+ * A half-memorized page comes first and alone, so no page stays incomplete. Then the chosen
+ * surah or juz, never mixed with what follows it on the same day, then page order.
+ */
+export function nextHifz(memorized: Plan['memorized'], focus: Focus | null, dailyUnits: number): Unit[] {
+  for (let page = 1; page <= PAGES; page++) {
+    const first = memorized.has(page * 2 - 1);
+    if (first !== memorized.has(page * 2)) return [first ? page * 2 : page * 2 - 1];
+  }
+  const missing = (fromPage: number, toPage: number): Unit[] => {
+    const units: Unit[] = [];
+    for (let u = fromPage * 2 - 1; u <= toPage * 2; u++) if (!memorized.has(u)) units.push(u);
+    return units;
+  };
+  if (focus) {
+    const { fromPage, toPage } = focusPages(focus);
+    const units = missing(fromPage, toPage);
+    if (units.length) return units.slice(0, dailyUnits);
+  }
+  return missing(1, PAGES).slice(0, dailyUnits);
+}
+
 /** Builds day D's fixed lists, with the plan to keep after it. The input is not changed. */
 export function freshAssignment(plan: Plan, day: Day): { assignment: Assignment; plan: Plan } {
   const asc = (a: Unit, b: Unit) => a - b;
@@ -85,7 +108,7 @@ export function freshAssignment(plan: Plan, day: Day): { assignment: Assignment;
     ? cycle.parts[cycle.next]!.map((unit) => ({ unit }))
     : tahzib(cycle.next).filter((i) => oldSet.has(i.unit));
 
-  const hifz = plan.order.filter((u) => !plan.memorized.has(u)).slice(0, plan.dailyUnits);
+  const hifz = nextHifz(plan.memorized, plan.focus, plan.dailyUnits);
   return {
     assignment: { repeat, rabt, review, hifz },
     plan: { ...plan, pendingRepeat: waiting, cycle: { ...cycle, next: cycle.next + 1 } },

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { boundsOf, hijriMonth } from '../src/domain/clock';
 import { addDays } from '../src/domain/dates';
 import type { Config } from '../src/shared/api';
-import { UserState, orderOf, placeOf } from './state';
+import { UserState, placeOf } from './state';
 import { CONFIG, HOUR, World, type Client } from './testing/harness';
 
 const D = '2026-12-02', place = placeOf(CONFIG as Config);
@@ -42,29 +42,96 @@ describe('setup and opening', () => {
     }
   });
 
-  it('memorizes in page order, with a chosen surah or juz first', () => {
-    const plain = orderOf(CONFIG as Config), chosen = orderOf({ ...CONFIG, focus: { fromPage: 582, toPage: 604 } } as Config);
-    expect(plain).toEqual(Array.from({ length: 1208 }, (_, i) => i + 1));
-    expect(chosen.slice(0, 2)).toEqual([1163, 1164]);
-    expect(chosen.slice(45, 48)).toEqual([1208, 1, 2]);
-    expect(new Set(chosen).size).toBe(1208);
-  });
+});
 
-  it('a chosen part goes through repeat and rabt, then page order resumes', async () => {
+describe('surah commitment', () => {
+  const NAS = { kind: 'surah', number: 114 }, ALA = { kind: 'surah', number: 87 }, MULK = { kind: 'surah', number: 67 };
+  async function begin(dailyUnits = 2) {
     const w = new World(), u = await w.user('a');
-    await u.setup({ ...CONFIG, focus: { fromPage: 603, toPage: 604 } }, []);
-    const seen: number[][][] = [];
-    for (let i = 0; i < 4; i++) {
+    await u.setup({ ...CONFIG, dailyUnits }, []);
+    const choose = (focus: unknown) => u.post('/api/focus', { focus });
+    const next = async () => {
       const t = (await u.me()).today!;
-      seen.push([t.repeat, t.rabt, t.hifz]);
       await u.doAll();
       expect((await u.post('/api/complete', { day: t.day })).status).toBe(200);
       w.now = bounds(t.day).fajr + 1;
+      return (await u.me()).today!.hifz;
+    };
+    return { w, u, choose, next };
+  }
+  const kinds = (w: World) => w.sql(`SELECT kind FROM events WHERE kind LIKE 'focus%' ORDER BY id`).map((e) => e.kind);
+
+  it('takes effect on the next day, goes through repeat and rabt, then page order resumes', async () => {
+    const { w, u, choose, next } = await begin();
+    expect((await choose(NAS)).body.focus).toMatchObject({ current: null, next: { focus: NAS }, canChange: true });
+    expect((await u.me()).today!.hifz).toEqual([1, 2]);
+    expect(await next()).toEqual([1207, 1208]);
+    expect((await u.me()).focus).toMatchObject({ current: NAS, leftPages: 1, next: null });
+    expect(await next()).toEqual([3, 4]);
+    const me = await u.me();
+    expect(me.focus).toMatchObject({ current: null, canChange: true });
+    expect([me.today!.repeat, me.today!.rabt]).toEqual([[1207, 1208], [1, 2]]);
+    expect(kinds(w)).toEqual(['focus_asked', 'focus_started', 'focus_finished']);
+  });
+  it('may change before the first part is memorized, and is locked after it', async () => {
+    const { u, choose, next } = await begin();
+    await choose(MULK);
+    expect(await next()).toEqual([1123, 1124]);
+    expect((await choose(ALA)).status).toBe(200);
+    expect((await choose(MULK)).body.focus).toMatchObject({ current: MULK, next: null });
+    await u.post('/api/done', { day: (await u.me()).today!.day, wird: 'hifz' });
+    expect((await u.me()).focus).toMatchObject({ current: MULK, canChange: false });
+    for (const f of [ALA, null]) expect((await choose(f)).body).toEqual({ error: 'focus_locked' });
+    expect((await choose(MULK)).status).toBe(200);
+  });
+  it('drops a change when the old choice is started before it takes effect', async () => {
+    const { w, u, choose, next } = await begin();
+    await choose(MULK);
+    await next();
+    await choose(ALA);
+    expect(await next()).toEqual([1125, 1126]);
+    expect((await u.me()).focus).toMatchObject({ current: MULK, next: null, canChange: false });
+    expect(kinds(w)).toContain('focus_dropped');
+  });
+  it('at half a page, the page is completed before another choice', async () => {
+    const { u, choose, next } = await begin(1);
+    expect((await u.me()).today!.hifz).toEqual([1]);
+    expect(await next()).toEqual([2]);
+    expect((await u.me()).focus).toMatchObject({ halfPage: 1, canChange: false });
+    expect((await choose(NAS)).body).toEqual({ error: 'focus_locked' });
+    await u.post('/api/done', { day: (await u.me()).today!.day, wird: 'hifz' });
+    expect((await choose(NAS)).status).toBe(200);
+    expect(await next()).toEqual([1207]);
+    expect(await next()).toEqual([1208]);
+    expect((await u.me()).focus).toMatchObject({ current: NAS, halfPage: 604, leftPages: 0.5, canChange: false });
+    expect(await next()).toEqual([3]);
+  });
+  it('a choice asked for before a half page is memorized waits for the page', async () => {
+    const { choose, next } = await begin(1);
+    await choose(NAS);
+    expect(await next()).toEqual([2]);
+    expect(await next()).toEqual([1207]);
+  });
+  it('refuses a finished surah and bad input', async () => {
+    const { choose, next } = await begin();
+    await choose(NAS); await next(); await next();
+    for (const f of [NAS, { kind: 'surah', number: 112 }, { kind: 'surah', number: 115 }, { kind: 'juz', number: 31 }, { kind: 'x', number: 1 }, 'a', { ...MULK, x: 1 }]) {
+      expect((await choose(f)).body).toEqual({ error: 'bad_request' });
     }
-    expect(seen).toEqual([
-      [[], [], [1205, 1206]], [[1205, 1206], [], [1207, 1208]],
-      [[1207, 1208], [1205, 1206], [1, 2]], [[1, 2], [1205, 1206, 1207, 1208], [3, 4]],
-    ]);
+  });
+  it('survives an excuse and a missed day', async () => {
+    const { w, u, choose, next } = await begin();
+    await choose(MULK); await next();
+    let day = (await u.me()).today!.day;
+    for (const wird of ['repeat', 'rabt', 'review']) await u.post('/api/done', { day, wird });
+    expect((await u.post('/api/excuse', { day })).status).toBe(200);
+    await u.post('/api/complete', { day });
+    w.now = bounds(day).fajr + 1;
+    expect((await u.me()).today!.hifz).toEqual([1123, 1124]);
+    day = (await u.me()).today!.day;
+    w.now = bounds(day).dhuhr + 1;
+    expect((await u.me()).today).toMatchObject({ isRepeat: true, hifz: [1123, 1124] });
+    expect((await u.me()).focus).toMatchObject({ current: MULK, canChange: true });
   });
 });
 
@@ -398,8 +465,8 @@ describe('config', () => {
 
   it.each([
     ['unknown city', { cityId: 'x' }], ['inherited name', { cityId: '__proto__' }], ['method', { method: 'constructor' }],
-    ['adjustment', { fajrAdjust: 31 }], ['fraction', { dhuhrAdjust: 1.5 }], ['units', { dailyUnits: 3 }], ['text number', { focus: { fromPage: '1', toPage: 2 } }],
-    ['page', { focus: { fromPage: 600, toPage: 605 } }], ['backwards', { focus: { fromPage: 9, toPage: 2 } }], ['extra field', { userId: 'x' }],
+    ['adjustment', { fajrAdjust: 31 }], ['fraction', { dhuhrAdjust: 1.5 }], ['units', { dailyUnits: 3 }], ['text number', { fajrAdjust: '1' }],
+    ['old focus field', { focus: null }], ['extra field', { userId: 'x' }],
   ])('refuses a bad %s', async (_n, patch) => {
     const { u } = await started();
     expect((await u.post('/api/config', { ...CONFIG, ...patch })).body).toEqual({ error: 'bad_request' });

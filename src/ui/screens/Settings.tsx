@@ -3,7 +3,7 @@ import type { Me } from '../../shared/api';
 import { Button, Note, Title, useApp } from '../components';
 import { checkConfig } from '../lib/setup';
 import { userId } from '../lib/storage';
-import { AmountField, FocusFields, PlaceFields, toConfig, type Draft } from './ConfigFields';
+import { AmountField, PlaceFields, toConfig, type Draft } from './ConfigFields';
 
 function ConfigForm({ me }: { me: Me }) {
   const { store, s } = useApp();
@@ -20,7 +20,7 @@ function ConfigForm({ me }: { me: Me }) {
     <section class="card">
       <h2>إعدادات البرنامج</h2>
       <p class="hint">أي تغيير يسري من يوم البرنامج التالي، ولا يغيّر مهلة اليوم المفتوح.</p>
-      <AmountField {...props} /><FocusFields {...props} /><PlaceFields {...props} />
+      <AmountField {...props} /><PlaceFields {...props} />
       <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite} onClick={save}>حفظ الإعدادات</Button>
     </section>
   );

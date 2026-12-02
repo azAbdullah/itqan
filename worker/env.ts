@@ -22,7 +22,7 @@ export interface Deps {
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400, unauthenticated: 401, not_invited: 403, forbidden: 403, suspended: 403,
-  closed: 409, excuse_not_allowed: 409, not_complete: 409, conflict: 409,
+  closed: 409, excuse_not_allowed: 409, not_complete: 409, focus_locked: 409, conflict: 409,
   too_large: 413, rate_limited: 429, server: 500,
 };
 

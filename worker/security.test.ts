@@ -14,7 +14,7 @@ const LOCAL = { APP_ORIGIN: 'http://localhost:8787', DEV_LOGIN: 'allow-localhost
 const WRITES: [string, string, object][] = [
   ['POST', '/api/setup', { config: CONFIG, prior: [] }], ['POST', '/api/config', CONFIG],
   ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D }],
-  ['POST', '/api/complete', { day: D }], ['POST', '/api/pledge', { version: 1 }],
+  ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }], ['POST', '/api/pledge', { version: 1 }],
 ];
 const READS = ['/api/me', '/api/log', '/api/export'];
 const TABLES = ['users', 'plan_state', 'configs', 'days', 'memorized', 'events', 'idempotency'];
@@ -81,7 +81,7 @@ describe('one user cannot reach another', () => {
   it('no route reads or changes anything of the other user, whatever it names', async () => {
     const w = new World(), a = await w.user('alpha'), b = await w.user('beta');
     await a.setup(CONFIG, [{ fromPage: 1, toPage: 20 }]);
-    await b.setup({ ...CONFIG, focus: { fromPage: 300, toPage: 310 } }, []);
+    await b.setup(CONFIG, []);
     await a.doAll();
     const key = randomUUID();
     await a.post('/api/excuse', { day: D }, { key });

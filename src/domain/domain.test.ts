@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { boundsOf, hijriMonth, programDay, type Place } from './clock';
 import { addDays, daysBetween } from './dates';
 import { standing, type StandingEvent } from './standing';
+import { focusPages, JUZ_START, SURAHS, surahsOn, type Focus } from './quran';
 import { canComplete, canExcuse, judge, type Progress } from './verdict';
 import {
-  freshAssignment, memorize, pageOf, repeatAssignment, splitEvenly, tahzib, UNITS,
+  freshAssignment, memorize, nextHifz, pageOf, repeatAssignment, splitEvenly, tahzib, UNITS,
   type Plan, type Unit,
 } from './wird';
 
@@ -21,7 +22,7 @@ const page = (p: number): Unit[] => [p * 2 - 1, p * 2];
 const pages = (us: Unit[]) => [...new Set(us.map(pageOf))];
 const everything = Array.from({ length: UNITS }, (_, i) => i + 1);
 const emptyPlan = (): Plan => ({
-  order: everything, dailyUnits: 2, memorized: new Map(), pendingRepeat: new Set(), cycle: null,
+  focus: null, dailyUnits: 2, memorized: new Map(), pendingRepeat: new Set(), cycle: null,
 });
 
 describe('dates', () => {
@@ -246,3 +247,56 @@ it('runs ten years to khatm and tahzib', () => {
   expect(plan.cycle?.kind).toBe('tahzib');
   console.log('ms per day', ((performance.now() - started) / 3650).toFixed(3));
 }, 30_000);
+
+describe('choosing a surah or juz', () => {
+  const done = (...ps: number[]) => new Map<Unit, string | null>(ps.flatMap(page).map((u) => [u, null]));
+  const nas: Focus = { kind: 'surah', number: 114 };
+
+  it('has consistent page tables', () => {
+    expect([SURAHS.length, JUZ_START.length, new Set(SURAHS.map((x) => x.name)).size]).toEqual([114, 30, 114]);
+    for (let i = 0; i < 114; i++) {
+      const a = SURAHS[i]!, b = SURAHS[i + 1];
+      expect(a.endPage).toBeGreaterThanOrEqual(a.startPage);
+      if (b) expect([0, 1]).toContain(b.startPage - a.endPage);
+    }
+    expect(focusPages({ kind: 'juz', number: 30 })).toEqual({ fromPage: 582, toPage: 604 });
+    expect(() => focusPages({ kind: 'surah', number: 115 })).toThrow();
+  });
+  it('takes whole pages, with every surah on them', () => {
+    expect(focusPages({ kind: 'surah', number: 4 }).toPage).toBe(106);
+    expect(focusPages({ kind: 'surah', number: 5 }).fromPage).toBe(106);
+    expect(surahsOn(106)).toEqual(['النساء', 'المائدة']);
+    expect(surahsOn(604)).toEqual(['الإخلاص', 'الفلق', 'الناس']);
+    expect(nextHifz(done(), nas, 2)).toEqual(page(604));
+  });
+  it('spreads a page over two days at half a page, and nothing comes between', () => {
+    expect(nextHifz(done(), nas, 1)).toEqual([1207]);
+    const half = new Map<Unit, string | null>([[1207, '2026-12-01']]);
+    expect(nextHifz(half, null, 1)).toEqual([1208]);
+    expect(nextHifz(half, { kind: 'surah', number: 2 }, 1)).toEqual([1208]);
+    expect(nextHifz(half, null, 4)).toEqual([1208]);
+  });
+  it('never mixes the end of the choice with what follows', () => {
+    expect(nextHifz(done(), nas, 4)).toEqual(page(604));
+    expect(nextHifz(done(604), nas, 4)).toEqual([...page(1), ...page(2)]);
+  });
+  it('skips what was memorized before', () => {
+    expect(nextHifz(done(50), { kind: 'surah', number: 3 }, 2)).toEqual(page(51));
+  });
+  it('asks for every unit once and never leaves two pages incomplete', () => {
+    fc.assert(fc.property(
+      fc.array(fc.record({ kind: fc.constant('surah' as const), number: fc.integer({ min: 1, max: 114 }) }), { maxLength: 8 }),
+      fc.array(fc.constantFrom(1, 2, 4), { minLength: 1, maxLength: 20 }), (choices, amounts) => {
+        const memorized = new Map<Unit, string | null>();
+        let focus: Focus | null = null, i = 0;
+        for (; i < 200; i++) {
+          if (i % 7 === 0) focus = choices[(i / 7) % Math.max(1, choices.length)] ?? null;
+          const units = nextHifz(memorized, focus, amounts[i % amounts.length]!);
+          expect(units.length).toBeGreaterThan(0);
+          for (const u of units) { expect(memorized.has(u)).toBe(false); memorized.set(u, null); }
+          const incomplete = [...memorized.keys()].filter((u) => !memorized.has(u % 2 ? u + 1 : u - 1));
+          expect(incomplete.length).toBeLessThanOrEqual(1);
+        }
+      }), { numRuns: 60 });
+  });
+});

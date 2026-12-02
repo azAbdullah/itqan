@@ -10,7 +10,7 @@ export const CLIENT = 'client-id';
 export const HOUR = 3_600_000;
 export const CONFIG = {
   cityId: 'cairo', method: 'Egyptian', fajrAdjust: 0, dhuhrAdjust: 0,
-  dailyUnits: 2, focus: null,
+  dailyUnits: 2,
 };
 
 const google = await generateKeyPair('RS256');

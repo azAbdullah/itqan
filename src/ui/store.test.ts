@@ -10,7 +10,8 @@ const today = (over: Partial<Today> = {}): Today => ({
 });
 const me = (over: Partial<Me> = {}): Me => ({
   serverNow: 5000, csrf: 'token', name: 'n', email: 'a@x.test', isAdmin: false, state: 'active', config: null, today: today(),
-  misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0, ...over,
+  misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0,
+  focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, ...over,
 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const DONE: Write = { type: 'done', day: '2026-12-02', wird: 'hifz' };

@@ -1,9 +1,10 @@
 import { boundsOf, hijriMonth, programDay, type Bounds, type Place } from '../src/domain/clock';
 import { addDays, type Day } from '../src/domain/dates';
+import { focusPages, type Focus } from '../src/domain/quran';
 import { standing, type Standing, type StandingEvent } from '../src/domain/standing';
 import { canComplete, canExcuse, judge, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
-import { freshAssignment, memorize, repeatAssignment, PAGES, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, LogVerdict, Me, Today } from '../src/shared/api';
+import { freshAssignment, memorize, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
+import type { AccountState, Config, FocusState, LogVerdict, Me, Today } from '../src/shared/api';
 import type { User } from './authorize';
 import { cityById } from './cities';
 import { HttpError } from './env';
@@ -31,9 +32,11 @@ export interface DayRecord {
 interface PlanRecord {
   version: number; memorized_count: number; pending_repeat: string; cycle: string | null;
   city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
+  focus: string | null; focus_started: number; focus_left: number; next_focus: string | null; half_page: number | null;
 }
 interface EventRecord { kind: string; day: Day }
-type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed' | 'suspension_started' | 'pledged';
+type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed' | 'suspension_started' | 'pledged'
+  | 'focus_asked' | 'focus_started' | 'focus_dropped' | 'focus_finished';
 interface NewEvent { at: number; kind: EventKind; day: Day; data: unknown }
 export interface Remembered { request_hash: string; status: number; response: string }
 
@@ -55,15 +58,6 @@ export function placeOf(config: Config): Place {
     latitude: city.latitude, longitude: city.longitude, timeZone: city.timeZone,
     method: config.method, fajrAdjust: config.fajrAdjust, dhuhrAdjust: config.dhuhrAdjust,
   };
-}
-
-/** Pages 1 to 604 in order, with the chosen surah or juz moved to the front. */
-export function orderOf(config: Config): Unit[] {
-  const pages = Array.from({ length: PAGES }, (_, i) => i + 1);
-  const focus = config.focus ?? null;
-  const first = focus ? pages.filter((p) => p >= focus.fromPage && p <= focus.toPage) : [];
-  return [...first, ...pages.filter((p) => !first.length || p < focus!.fromPage || p > focus!.toPage)]
-    .flatMap((p) => [p * 2 - 1, p * 2]);
 }
 
 export function parseDay(r: DayRecord): DayRow {
@@ -204,7 +198,7 @@ export class UserState {
         if (next === today) return;
         this.append(await this.suspendedDay(last, next, now));
       } else {
-        this.append(await this.openDay(last, next));
+        this.append(await this.openDay(last, next, now));
       }
       this.stepsLeft--;
     }
@@ -225,15 +219,17 @@ export class UserState {
     return judge(row.assignment, this.progress(row), row.bounds!, now);
   }
 
-  private async openDay(last: DayRow | null, day: Day): Promise<DayRow> {
+  private async openDay(last: DayRow | null, day: Day, now: number): Promise<DayRow> {
     const isRepeat = last !== null && this.leavesWird(last);
     let assignment: Assignment;
     if (last && isRepeat) {
       assignment = await this.waiting(last);
     } else {
       const config = this.configOn(day);
+      const memorized = await this.allMemorized();
+      this.applyFocus(memorized, day, now);
       const fresh = freshAssignment({
-        order: orderOf(config), dailyUnits: config.dailyUnits, memorized: await this.allMemorized(),
+        focus: this.focusNow(), dailyUnits: config.dailyUnits, memorized,
         pendingRepeat: this.pending(), cycle: this.plan.cycle === null ? null : JSON.parse(this.plan.cycle) as Cycle,
       } satisfies Plan, day);
       assignment = fresh.assignment;
@@ -334,6 +330,89 @@ export class UserState {
     this.record(now, 'config', effective, { config });
   }
 
+  // --- the chosen surah or juz ---
+
+  private focusNow(): Focus | null { return this.plan.focus === null ? null : JSON.parse(this.plan.focus) as Focus; }
+  private nextFocus(): { focus: Focus | null } | null {
+    return this.plan.next_focus === null ? null : JSON.parse(this.plan.next_focus) as { focus: Focus | null };
+  }
+  private canChangeFocus(): boolean {
+    return this.plan.half_page === null && (this.plan.focus === null || this.plan.focus_started === 0);
+  }
+  private clearFocus(): void {
+    this.plan.focus = null;
+    this.plan.focus_started = 0;
+    this.plan.focus_left = 0;
+  }
+
+  async chooseFocus(focus: Focus | null, now: number): Promise<void> {
+    const text = JSON.stringify(focus);
+    if (text === JSON.stringify(this.focusNow())) {
+      if (this.plan.next_focus === null) return;
+      this.plan.next_focus = null;
+    } else {
+      if (!this.canChangeFocus()) throw new HttpError('focus_locked');
+      if (focus && await this.countLeft(focus) === 0) throw new HttpError('bad_request');
+      if (this.plan.next_focus === JSON.stringify({ focus })) return;
+      this.plan.next_focus = JSON.stringify({ focus });
+    }
+    this.record(now, 'focus_asked', this.last?.day ?? this.programDay(now), { focus });
+  }
+
+  private async countLeft(focus: Focus): Promise<number> {
+    const { fromPage, toPage } = focusPages(focus);
+    const row = await this.db.prepare('SELECT count(*) AS n FROM memorized WHERE user_id = ? AND unit BETWEEN ? AND ?')
+      .bind(this.userId, fromPage * 2 - 1, toPage * 2).first<{ n: number }>();
+    return (toPage - fromPage + 1) * 2 - row!.n;
+  }
+
+  /** A fresh day is when a waiting choice takes effect. */
+  private applyFocus(memorized: Map<Unit, Day | null>, day: Day, now: number): void {
+    const next = this.nextFocus();
+    if (!next) return;
+    this.plan.next_focus = null;
+    this.clearFocus();
+    if (!next.focus) return;
+    const { fromPage, toPage } = focusPages(next.focus);
+    let left = 0;
+    for (let u = fromPage * 2 - 1; u <= toPage * 2; u++) if (!memorized.has(u)) left++;
+    if (left === 0) return this.record(now, 'focus_dropped', day, { focus: next.focus });
+    this.plan.focus = JSON.stringify(next.focus);
+    this.plan.focus_left = left;
+    this.record(now, 'focus_started', day, { focus: next.focus });
+  }
+
+  /** Called with the units that have just been memorized. */
+  private advanceFocus(units: Unit[], day: Day, now: number): void {
+    for (const page of new Set(units.map(pageOf))) {
+      const both = units.filter((u) => pageOf(u) === page).length === 2;
+      if (this.plan.half_page === page) this.plan.half_page = null;
+      else if (!both) this.plan.half_page = page;
+    }
+    const focus = this.focusNow();
+    if (!focus) return;
+    const { fromPage, toPage } = focusPages(focus);
+    const inside = units.filter((u) => pageOf(u) >= fromPage && pageOf(u) <= toPage).length;
+    if (inside === 0) return;
+    this.plan.focus_started = 1;
+    this.plan.focus_left -= inside;
+    if (this.plan.focus_left <= 0) {
+      this.clearFocus();
+      this.record(now, 'focus_finished', day, { focus });
+    } else if (this.plan.next_focus !== null) {
+      // It was started before the change took effect, so it is kept.
+      this.record(now, 'focus_dropped', day, this.nextFocus());
+      this.plan.next_focus = null;
+    }
+  }
+
+  private focusState(): FocusState {
+    return {
+      current: this.focusNow(), leftPages: this.plan.focus_left / 2, next: this.nextFocus(),
+      halfPage: this.plan.half_page, canChange: this.canChangeFocus(),
+    };
+  }
+
   private openRow(day: Day): DayRow {
     if (!this.last || this.last.day !== day || this.last.verdict !== null) throw new HttpError('closed');
     return this.last;
@@ -351,7 +430,7 @@ export class UserState {
     const known = await this.memorizedAmong(row.assignment.hifz);
     const units = row.assignment.hifz.filter((u) => !known.has(u));
     const after = memorize({
-      order: [], dailyUnits: 0, memorized: known, pendingRepeat: this.pending(), cycle: null,
+      focus: null, dailyUnits: 0, memorized: known, pendingRepeat: this.pending(), cycle: null,
     }, units, on);
     this.plan.pending_repeat = JSON.stringify([...after.pendingRepeat]);
     this.plan.memorized_count += units.length;
@@ -359,6 +438,7 @@ export class UserState {
       this.newMemorized.push({ unit, on });
       this.memorizedMap?.set(unit, on);
     }
+    this.advanceFocus(units, day, now);
   }
 
   excuse(day: Day, now: number): void {
@@ -416,7 +496,7 @@ export class UserState {
       today: state === 'active' ? this.today(now) : null,
       misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,
       pledge: stopped ? this.pledgeText : null,
-      announcement: this.announcement, memorizedUnits: this.plan.memorized_count,
+      announcement: this.announcement, memorizedUnits: this.plan.memorized_count, focus: this.focusState(),
     };
   }
 
@@ -440,9 +520,11 @@ export class UserState {
     const batch = [q('INSERT INTO version_guard (user_id, expected) VALUES (?, ?)', id, this.plan.version)];
     if (this.dirty) {
       batch.push(q(`UPDATE plan_state SET version = version + 1, memorized_count = ?, pending_repeat = ?, cycle = ?,
-          city_changed_at = ?, pledge_for = ?, next_due = ? WHERE user_id = ?`,
+          city_changed_at = ?, pledge_for = ?, next_due = ?, focus = ?, focus_started = ?, focus_left = ?,
+          next_focus = ?, half_page = ? WHERE user_id = ?`,
         this.plan.memorized_count, this.plan.pending_repeat, this.plan.cycle,
-        this.plan.city_changed_at, this.plan.pledge_for, this.nextDue(), id));
+        this.plan.city_changed_at, this.plan.pledge_for, this.nextDue(), this.plan.focus, this.plan.focus_started,
+        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, id));
     }
     const row = this.changedDay;
     if (row) {

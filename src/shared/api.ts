@@ -1,5 +1,6 @@
 import type { Day } from '../domain/dates';
 import type { Method } from '../domain/clock';
+import type { Focus } from '../domain/quran';
 import type { Verdict, WirdKind } from '../domain/verdict';
 import type { ReviewItem, Unit } from '../domain/wird';
 
@@ -12,8 +13,6 @@ export interface Config {
   cityId: string; method: Method; fajrAdjust: number; dhuhrAdjust: number;
   /** 1, 2 or 4 half pages. */
   dailyUnits: 1 | 2 | 4;
-  /** Pages to memorize first, such as a surah or juz; then page order from 1 to 604 resumes. */
-  focus: PriorRange | null;
 }
 
 /** Pages known before the app; they go to review only. Inclusive page range. */
@@ -33,6 +32,17 @@ export interface Today {
   canComplete: boolean;
 }
 
+export interface FocusState {
+  current: Focus | null;
+  /** Pages of the choice still to memorize. */
+  leftPages: number;
+  /** A choice waiting for the next fresh day. */
+  next: { focus: Focus | null } | null;
+  /** The page with only one half memorized; it must be completed first. */
+  halfPage: number | null;
+  canChange: boolean;
+}
+
 export type AccountState = 'setup' | 'active' | 'suspended' | 'awaiting_approval' | 'revoked';
 
 export interface Me {
@@ -47,6 +57,7 @@ export interface Me {
   pledge: { version: number; text: string } | null;
   announcement: string | null;
   memorizedUnits: number;
+  focus: FocusState;
 }
 
 export type LogVerdict = 'done' | 'caught_up' | 'excused' | 'missed' | 'suspended';
@@ -57,7 +68,7 @@ export interface LogDay {
 }
 
 export type ErrorCode = 'unauthenticated' | 'not_invited' | 'forbidden' | 'bad_request'
-  | 'suspended' | 'closed' | 'excuse_not_allowed' | 'not_complete' | 'conflict' | 'rate_limited' | 'too_large' | 'server';
+  | 'suspended' | 'closed' | 'excuse_not_allowed' | 'not_complete' | 'focus_locked' | 'conflict' | 'rate_limited' | 'too_large' | 'server';
 export interface ApiError { error: ErrorCode }
 
 /**
@@ -67,6 +78,7 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/done     {day, wird}       -> Me (day must be the open one, else closed)
  * POST   /api/excuse   {day}             -> Me (marks hifz excused; does not close the day)
  * POST   /api/complete {day}             -> Me (the only call that closes a day)
+ * POST   /api/focus    {focus}          -> Me (from the next fresh day; null is page order)
  * POST   /api/pledge   {version}         -> Me (awaits admin approval)
  * GET    /api/log?before=YYYY-MM-DD      -> {days: LogDay[], next: Day | null}
  * GET    /api/export                     -> JSON file of everything the user owns
@@ -78,5 +90,6 @@ export interface ApiError { error: ErrorCode }
 export interface DoneBody { day: Day; wird: WirdKind }
 export interface ExcuseBody { day: Day }
 export interface CompleteBody { day: Day }
+export interface FocusBody { focus: Focus | null }
 export interface PledgeBody { version: number }
 export interface SetupBody { config: Config; prior: PriorRange[] }

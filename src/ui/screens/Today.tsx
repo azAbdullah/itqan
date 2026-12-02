@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { focusName, focusPages, JUZ_START, SURAHS, surahsOn, type Focus } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
 import type { ReviewItem } from '../../domain/wird';
 import type { LogVerdict, Me, Today as TodayData } from '../../shared/api';
@@ -105,6 +106,7 @@ function Wird({ wird, today, d, locked }: { wird: WirdKind; today: TodayData; d:
             : <span class="badge"><Icon name="dot" /> لم يُسجّل</span>}
       </div>
       <p class="pages"><span class="sr">{ranges.spoken}</span><span aria-hidden="true">{ranges.text}</span></p>
+      {wird === 'hifz' && <p class="hint">{[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join('، ')}{pages.some((p) => p.part !== 'full') && '. قف عند أقرب نهاية آية لوسط الصفحة.'}</p>}
       <p class="hint">{amount(items)}{target ? `، التكرار ${num(target)} لكل صفحة` : ''}</p>
       {!locked && doneAt === undefined && (
         <>
@@ -129,6 +131,53 @@ function Wird({ wird, today, d, locked }: { wird: WirdKind; today: TodayData; d:
         </>
       )}
       {counter !== null && counter < pages.length && <Counter wird={wird} items={items} start={counter} d={d} onClose={() => setCounter(null)} />}
+    </section>
+  );
+}
+
+const focusValue = (f: Focus | null) => (f ? `${f.kind}:${f.number}` : '');
+const shownName = (f: Focus | null) => (f ? focusName(f).replace(/\d+/, (n) => num(Number(n))) : 'ترتيب المصحف');
+
+/** What is memorized next: page order, or a surah or juz kept until it is finished. */
+function FocusCard({ me }: { me: Me }) {
+  const { store, s } = useApp();
+  const [choice, setChoice] = useState('');
+  const [asking, setAsking] = useState(false);
+  const f = me.focus;
+  const [kind, n] = choice.split(':');
+  const chosen: Focus | null = choice === '' || choice === 'order' ? null : { kind: kind as Focus['kind'], number: Number(n) };
+  const range = chosen && focusPages(chosen);
+  const current = focusValue(f.next ? f.next.focus : f.current);
+  return (
+    <section class="card" aria-labelledby="focus-h">
+      <h2 id="focus-h">ترتيب الحفظ</h2>
+      <p><strong>{shownName(f.current)}</strong>{f.current && `، بقي ${f.leftPages === 0.5 ? 'نصف صفحة' : `${num(Math.ceil(f.leftPages))} صفحة`}`}</p>
+      {f.next && <p>من ورد الحفظ التالي: <strong>{shownName(f.next.focus)}</strong></p>}
+      {f.halfPage !== null && <p class="hint">أكمل صفحة {num(f.halfPage)} أولًا، ثم تستطيع الاختيار.</p>}
+      {f.halfPage === null && !f.canChange && <p class="hint">بدأت حفظها، فالتزم بها حتى تنهيها. بعدها تختار غيرها أو يعود ترتيب المصحف.</p>}
+      {f.canChange && (
+        <>
+          <label class="field"><span>اختيار سورة أو جزء</span>
+            <select value={choice} disabled={!store.canWrite} onChange={(e) => setChoice(e.currentTarget.value)}>
+              <option value="">اختر…</option>
+              {current !== '' && <option value="order">ترتيب المصحف</option>}
+              <optgroup label="السور">{SURAHS.map((x) => <option key={x.number} value={`surah:${x.number}`} disabled={current === `surah:${x.number}`}>{x.name}</option>)}</optgroup>
+              <optgroup label="الأجزاء">{JUZ_START.map((_, i) => <option key={i} value={`juz:${i + 1}`} disabled={current === `juz:${i + 1}`}>الجزء {num(i + 1)}</option>)}</optgroup>
+            </select>
+          </label>
+          <Button busy={s.busy === 'focus'} disabled={choice === '' || !store.canWrite} onClick={() => setAsking(true)}>اختيار</Button>
+        </>
+      )}
+      {asking && (
+        <Dialog title={`${shownName(chosen)}؟`} onClose={() => setAsking(false)}>
+          {range && <p>الصفحات من {num(range.fromPage)} إلى {num(range.toPage)}، صفحات كاملة بكل ما فيها من السور، عدا ما حفظته.</p>}
+          <p>{chosen ? 'يسري من ورد الحفظ التالي. تستطيع التغيير قبل حفظ أول جزء منها، وبعده تلتزم بها حتى تنهيها.' : 'يسري من ورد الحفظ التالي.'}</p>
+          <div class="row">
+            <Button kind="main" disabled={!store.canWrite} onClick={() => { setAsking(false); setChoice(''); void store.write({ type: 'focus', focus: chosen }); }}>تأكيد</Button>
+            <Button onClick={() => setAsking(false)}>رجوع</Button>
+          </div>
+        </Dialog>
+      )}
     </section>
   );
 }
@@ -216,6 +265,7 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
         : v.kind === 'working' && <Countdown label={grace ? 'بقي على الظهر' : 'بقي على الفجر'} at={deadline(today)} />}
       {!d.saved && <Note tone="warn"><p>تعذّر حفظ العلامات على هذا الجهاز. قد تضيع عند إغلاق الصفحة.</p></Note>}
       {WIRD_ORDER.map((w) => <Wird key={w} wird={w} today={today} d={d} locked={v.kind !== 'working'} />)}
+      {me.focus && <FocusCard me={me} />}
       {v.kind === 'working' && <Complete today={today} remaining={v.remaining} />}
       {v.kind === 'working' && v.waitingForComplete && (
         <a class="jump" href="#complete-h" onClick={(e) => {

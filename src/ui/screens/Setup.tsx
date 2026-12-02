@@ -3,9 +3,9 @@ import type { PriorRange } from '../../shared/api';
 import { Button, Field, Note, Title, useApp } from '../components';
 import { num } from '../lib/format';
 import { checkConfig, countPages, covers, JUZ_START, juzRange, mergeRanges, removeRange, validPage } from '../lib/setup';
-import { AmountField, FocusFields, NumberInput, PlaceFields, toConfig, type Draft } from './ConfigFields';
+import { AmountField, NumberInput, PlaceFields, toConfig, type Draft } from './ConfigFields';
 
-const STEPS = ['مقدار الحفظ', 'ترتيب الحفظ', 'المحفوظ سابقًا', 'المدينة والمواقيت'];
+const STEPS = ['مقدار الحفظ', 'المحفوظ سابقًا', 'المدينة والمواقيت'];
 
 function Prior({ prior, onChange }: { prior: PriorRange[]; onChange: (r: PriorRange[]) => void }) {
   const [from, setFrom] = useState<number | null>(null), [to, setTo] = useState<number | null>(null);
@@ -49,30 +49,29 @@ export function Setup() {
   const { store, s } = useApp();
   const [step, setStep] = useState(0);
   const [tried, setTried] = useState(false);
-  const [value, setValue] = useState<Draft>({ dailyUnits: 2, focus: null, cityId: '', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0 });
+  const [value, setValue] = useState<Draft>({ dailyUnits: 2, cityId: '', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0 });
   const [prior, setPrior] = useState<PriorRange[]>([]);
   const errors = checkConfig(toConfig(value));
-  const stepOk = [true, !errors.focus, true, !errors.cityId && !errors.fajrAdjust && !errors.dhuhrAdjust][step];
+  const stepOk = [true, true, !errors.cityId && !errors.fajrAdjust && !errors.dhuhrAdjust][step];
   const props = { value, errors: tried ? errors : {}, onChange: (p: Partial<Draft>) => setValue((v) => ({ ...v, ...p })) };
   const go = (n: number) => { setTried(false); setStep(n); };
   const next = () => {
     if (!stepOk) return setTried(true);
-    if (step < 3) return go(step + 1);
+    if (step < 2) return go(step + 1);
     void store.write({ type: 'setup', config: toConfig(value), prior });
   };
   return (
     <>
-      <Title key={step} sub={`الخطوة ${num(step + 1)} من ${num(4)}`}>{STEPS[step]}</Title>
-      <progress value={step + 1} max={4} aria-label="تقدم الإعداد" />
+      <Title key={step} sub={`الخطوة ${num(step + 1)} من ${num(3)}`}>{STEPS[step]}</Title>
+      <progress value={step + 1} max={3} aria-label="تقدم الإعداد" />
       <div class="card">
         {step === 0 && <AmountField {...props} />}
-        {step === 1 && <FocusFields {...props} />}
-        {step === 2 && <Prior prior={prior} onChange={setPrior} />}
-        {step === 3 && <PlaceFields {...props} />}
+        {step === 1 && <Prior prior={prior} onChange={setPrior} />}
+        {step === 2 && <PlaceFields {...props} />}
       </div>
-      {step === 3 && <Note tone="plain"><p>عند الحفظ يبدأ برنامجك على الخادم. يمكن تغيير الإعدادات لاحقًا، وتسري من يوم تالٍ.</p></Note>}
+      {step === 2 && <Note tone="plain"><p>عند الحفظ يبدأ برنامجك على الخادم، ويكون الحفظ بترتيب المصحف. يمكنك اختيار سورة أو جزء من شاشة اليوم. يمكن تغيير الإعدادات لاحقًا، وتسري من يوم تالٍ.</p></Note>}
       <div class="row">
-        <Button kind="main" busy={s.busy === 'setup'} disabled={step === 3 && !store.canWrite} onClick={next}>{step === 3 ? 'حفظ وبدء البرنامج' : 'التالي'}</Button>
+        <Button kind="main" busy={s.busy === 'setup'} disabled={step === 2 && !store.canWrite} onClick={next}>{step === 2 ? 'حفظ وبدء البرنامج' : 'التالي'}</Button>
         {step > 0 && <Button disabled={s.busy !== null} onClick={() => go(step - 1)}>السابق</Button>}
       </div>
       <Button disabled={s.busy !== null} onClick={() => void store.signOut()}>تسجيل الخروج</Button>

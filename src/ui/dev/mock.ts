@@ -48,7 +48,8 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
     : isDay ? 'active' : 'suspended';
   let signedIn = state !== 'signin';
   let config: Me['config'] = state === 'setup' ? null
-    : { cityId: 'makkah', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2, focus: null };
+    : { cityId: 'makkah', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2 };
+  let focus: Me['focus'] = { current: null, leftPages: 0, next: null, halfPage: null, canChange: true };
   const log: LogDay[] = Array.from({ length: 45 }, (_, i) => {
     const verdict = (['done', 'caught_up', 'excused', 'missed', 'suspended'] as LogVerdict[])[i % 5]!;
     const at = base - (i + 1) * 24 * HOUR;
@@ -74,6 +75,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
       chancesLeft: account === 'active' ? 4 : 0, suspendedSince: account === 'suspended' || account === 'awaiting_approval' ? addDays(day0, -1) : null,
       pledge: account === 'suspended' && state !== 'nopledge' ? { version: 1, text: 'نص تعهد تجريبي.\nسطر ثانٍ من النص.' } : null,
       announcement: state === 'announcement' ? 'إعلان تجريبي <b>نص فقط</b>' : null, memorizedUnits: 100,
+      focus,
     };
   };
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -99,6 +101,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
         }
         break;
       }
+      case '/api/focus': focus = { ...focus, next: { focus: body.focus as NonNullable<Me['focus']['next']>['focus'] } }; break;
       case '/api/pledge': account = 'awaiting_approval'; break;
       case '/auth/logout': signedIn = false; return new Response(null, { status: 204 });
       default: return refuse('bad_request', 400);

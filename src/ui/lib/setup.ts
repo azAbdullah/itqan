@@ -1,10 +1,9 @@
+import { JUZ_START } from '../../domain/quran';
 import { PAGES } from '../../domain/wird';
 import type { Method } from '../../domain/clock';
 import type { Config, PriorRange } from '../../shared/api';
 
-/** First page of each juz in the 604-page Madani mushaf. */
-export const JUZ_START = [1, 22, 42, 62, 82, 102, 121, 142, 162, 182, 201, 222, 242, 262, 282, 302, 322, 342, 362, 382,
-  402, 422, 442, 462, 482, 502, 522, 542, 562, 582];
+export { JUZ_START };
 
 export function juzRange(juz: number): PriorRange {
   const fromPage = JUZ_START[juz - 1];
@@ -57,7 +56,6 @@ export function parseCities(value: unknown): City[] | null {
 export type ConfigErrors = Partial<Record<keyof Config, string>>;
 export function checkConfig(c: Config): ConfigErrors {
   const e: ConfigErrors = {};
-  if (c.focus && (!validPage(c.focus.fromPage) || !validPage(c.focus.toPage) || c.focus.fromPage > c.focus.toPage)) e.focus = 'أدخل صفحتين من ١ إلى ٦٠٤، والبداية قبل النهاية.';
   if (!c.cityId) e.cityId = 'اختر مدينتك.';
   for (const k of ['fajrAdjust', 'dhuhrAdjust'] as const) {
     if (!Number.isInteger(c[k]) || Math.abs(c[k]) > 30) e[k] = 'التعديل من ٣٠ دقيقة قبل إلى ٣٠ دقيقة بعد.';
