@@ -6,6 +6,10 @@ preview_urls = false
 
 # Variables and secrets: see .dev.vars.example. DEV_LOGIN must never be set here.
 
+[vars]
+# Public; must match the address in the browser exactly.
+APP_ORIGIN = "https://itqan.itqanapp.workers.dev"
+
 [assets]
 directory = "./dist"
 binding = "ASSETS"

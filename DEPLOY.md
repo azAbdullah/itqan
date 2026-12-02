@@ -9,17 +9,17 @@
 - [ ] عدم طلب بطاقة عند إنشاء حساب Cloudflare على الخطة المجانية.
 
 ## 1. Cloudflare
-1. أنشئ حسابًا بنفسك، ثم في المشروع: `npx wrangler login`.
+1. أنشئ حسابًا بنفسك، ثم في المشروع: `npx.cmd wrangler login --scopes account:read user:read workers_scripts:write d1:write` (لا تستعمل `login` وحده: يمنح الفوترة).
 2. `npx wrangler d1 create itqan`، وضع `database_id` الناتج في `wrangler.toml`.
 3. اختر اسم العنوان: `https://<الاسم>.<حسابك>.workers.dev`.
 
 ## 2. Google
 1. مشروع جديد في Google Cloud Console، وشاشة موافقة بالنطاقات الأساسية فقط (openid, email, profile).
-2. عميل OAuth من نوع Web، وعنوان الرجوع: `https://<العنوان>/auth/callback` حرفيًا.
+2. عميل OAuth من نوع Web، وعنوان الرجوع: `https://itqan.itqanapp.workers.dev/auth/callback` حرفيًا.
 3. انشره من Testing إلى Production، وراجع إن طلب رابط سياسة خصوصية.
 
 ## 3. الأسرار (تكتبها أنت عند السؤال)
-`npx wrangler secret put` لكل من: `APP_ORIGIN` و`GOOGLE_CLIENT_ID` و`GOOGLE_CLIENT_SECRET` و`ADMIN_SUB`.
+`npx wrangler secret put` لكل من: `GOOGLE_CLIENT_ID` و`GOOGLE_CLIENT_SECRET` و`ADMIN_SUB`.
 لا يُضبط `DEV_LOGIN` أبدًا. `ADMIN_SUB` هو معرّف `sub` لحساب Google: يُعرف بعد أول دخول. لأول دخول تُضاف دعوتك:
 `npx wrangler d1 execute itqan --remote --command "INSERT INTO invites (email, created_at) VALUES ('<بريدك بحروف صغيرة>', 0)"`
 ثم بعد الدخول: `SELECT sub FROM users`، وضعه في `ADMIN_SUB`.
