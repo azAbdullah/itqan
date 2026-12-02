@@ -174,19 +174,3 @@ describe('completing', () => {
     expect(t.store.state.offset).toBe(4000);
   });
 });
-
-it('deleting clears everything on this device', async () => {
-  const t = setup(json(me()), new Response(null, { status: 204 }));
-  await t.store.boot();
-  expect(await t.store.write({ type: 'delete' })).toBe(true);
-  expect(t.sent[1]!.body).toEqual({ confirm: 'a@x.test' });
-  expect([t.store.state.phase, t.local.length]).toEqual(['signin', 0]);
-});
-
-it('clears the device when a deletion was unclear but the session is gone', async () => {
-  const t = setup(json(me()), 'fail', json({ error: 'unauthenticated' }, 401));
-  await t.store.boot();
-  addCount(t.local, 'a@x.test', '2026-12-02', 'hifz:2', 1);
-  expect(await t.store.write({ type: 'delete' })).toBe(false);
-  expect([t.store.state.phase, t.store.state.notice?.tone, t.local.length]).toEqual(['signin', 'warn', 0]);
-});

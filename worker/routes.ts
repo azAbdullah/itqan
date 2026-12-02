@@ -2,7 +2,7 @@ import type { Method } from '../src/domain/clock';
 import type { Day } from '../src/domain/dates';
 import { WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, LogDay, LogVerdict } from '../src/shared/api';
+import type { AccountState, Config, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
 import { HttpError, json, sha256, type Deps, type Env } from './env';
@@ -50,11 +50,10 @@ export const ENDPOINTS: Endpoint[] = [
     method: 'POST', path: '/api/pledge', states: ['suspended', 'awaiting_approval'], fields: ['version'], keyed: true,
     action: (s, b, now) => s.pledge(integer(b.version, 1, 1e9), now),
   },
-  { method: 'DELETE', path: '/api/account', states: EVERYONE, fields: ['confirm'], keyed: true, handle: deleteAccount },
 ];
 
 function CONFIG_FIELDS(): string[] {
-  return ['cityId', 'method', 'fajrAdjust', 'dhuhrAdjust', 'dailyUnits', 'direction', 'startPage'];
+  return ['cityId', 'method', 'fajrAdjust', 'dhuhrAdjust', 'dailyUnits', 'focus'];
 }
 
 export async function handleApi(request: Request, url: URL, env: Env, deps: Deps): Promise<Response> {
@@ -134,23 +133,27 @@ function parseConfig(value: unknown): Config {
   return {
     cityId: c.cityId, method: oneOf(c.method, METHODS),
     fajrAdjust: integer(c.fajrAdjust, -30, 30), dhuhrAdjust: integer(c.dhuhrAdjust, -30, 30),
-    dailyUnits: c.dailyUnits, direction: oneOf(c.direction, ['from_start', 'from_end'] as const),
-    startPage: integer(c.startPage, 1, PAGES),
+    dailyUnits: c.dailyUnits, focus: c.focus === null ? null : parseRange(c.focus),
   };
+}
+
+function parseRange(value: unknown): PriorRange {
+  const range = exactFields(value, ['fromPage', 'toPage']);
+  const fromPage = integer(range.fromPage, 1, PAGES);
+  return { fromPage, toPage: integer(range.toPage, fromPage, PAGES) };
 }
 
 function parsePrior(value: unknown): Unit[] {
   if (!Array.isArray(value) || value.length > 200) throw new HttpError('bad_request');
   const units = new Set<Unit>();
   for (const item of value) {
-    const range = exactFields(item, ['fromPage', 'toPage']);
-    const from = integer(range.fromPage, 1, PAGES), to = integer(range.toPage, from, PAGES);
-    for (let p = from; p <= to; p++) units.add(p * 2 - 1).add(p * 2);
+    const { fromPage, toPage } = parseRange(item);
+    for (let p = fromPage; p <= toPage; p++) units.add(p * 2 - 1).add(p * 2);
   }
   return [...units];
 }
 
-// --- reading and deleting ---
+// --- reading ---
 
 async function log(env: Env, { session }: Authorized, url: URL): Promise<Response> {
   const raw = url.searchParams.getAll('before');
@@ -236,30 +239,5 @@ async function exportAll(env: Env, { session }: Authorized, _url: URL, now: numb
       'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
       'Content-Disposition': 'attachment; filename="export.json"',
     },
-  });
-}
-
-/**
- * The documented deletion path. The invite goes too: opening a new account, and with it a
- * new count of misses, needs a new invite from the admin.
- */
-async function deleteAccount(env: Env, { session, body }: Authorized): Promise<Response> {
-  const { id, email, inviteEmail } = session.user;
-  if (typeof body.confirm !== 'string' || body.confirm.trim().toLowerCase() !== email) throw new HttpError('bad_request');
-  const q = (sql: string) => env.DB.prepare(sql).bind(id);
-  await env.DB.batch([
-    q('INSERT INTO account_deletions (user_id) VALUES (?)'),
-    q('DELETE FROM legacy WHERE user_id = ?'), q('DELETE FROM imports WHERE user_id = ?'),
-    q('DELETE FROM idempotency WHERE user_id = ?'), q('DELETE FROM memorized WHERE user_id = ?'),
-    q('DELETE FROM events WHERE user_id = ?'), q('DELETE FROM days WHERE user_id = ?'),
-    q('DELETE FROM configs WHERE user_id = ?'), q('DELETE FROM sessions WHERE user_id = ?'),
-    q('DELETE FROM plan_state WHERE user_id = ?'),
-    env.DB.prepare('DELETE FROM invites WHERE email = ?').bind(inviteEmail ?? ''),
-    q('DELETE FROM users WHERE id = ?'),
-    q('DELETE FROM account_deletions WHERE user_id = ?'),
-  ]);
-  return new Response(null, {
-    status: 204,
-    headers: { 'Set-Cookie': '__Host-session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0', 'Cache-Control': 'no-store' },
   });
 }

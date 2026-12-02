@@ -12,8 +12,8 @@ export interface Config {
   cityId: string; method: Method; fajrAdjust: number; dhuhrAdjust: number;
   /** 1, 2 or 4 half pages. */
   dailyUnits: 1 | 2 | 4;
-  direction: 'from_start' | 'from_end';
-  startPage: number;
+  /** Pages to memorize first, such as a surah or juz; then page order from 1 to 604 resumes. */
+  focus: PriorRange | null;
 }
 
 /** Pages known before the app; they go to review only. Inclusive page range. */
@@ -70,7 +70,6 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/pledge   {version}         -> Me (awaits admin approval)
  * GET    /api/log?before=YYYY-MM-DD      -> {days: LogDay[], next: Day | null}
  * GET    /api/export                     -> JSON file of everything the user owns
- * DELETE /api/account  {confirm: email}  -> 204
  * GET    /auth/login, GET /auth/callback, POST /auth/logout
  *
  * The time of /api/complete decides done or caught_up; a finished day without it is

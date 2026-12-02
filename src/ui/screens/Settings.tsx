@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import type { Me } from '../../shared/api';
-import { Button, Dialog, Field, Note, Title, useApp } from '../components';
+import { Button, Note, Title, useApp } from '../components';
 import { checkConfig } from '../lib/setup';
 import { userId } from '../lib/storage';
-import { AmountField, DirectionFields, PlaceFields, toConfig, type Draft } from './ConfigFields';
+import { AmountField, FocusFields, PlaceFields, toConfig, type Draft } from './ConfigFields';
 
 function ConfigForm({ me }: { me: Me }) {
   const { store, s } = useApp();
@@ -20,7 +20,7 @@ function ConfigForm({ me }: { me: Me }) {
     <section class="card">
       <h2>إعدادات البرنامج</h2>
       <p class="hint">أي تغيير يسري من يوم البرنامج التالي، ولا يغيّر مهلة اليوم المفتوح.</p>
-      <AmountField {...props} /><DirectionFields {...props} /><PlaceFields {...props} />
+      <AmountField {...props} /><FocusFields {...props} /><PlaceFields {...props} />
       <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite} onClick={save}>حفظ الإعدادات</Button>
     </section>
   );
@@ -60,31 +60,6 @@ function Export() {
   );
 }
 
-function DeleteAccount({ me }: { me: Me }) {
-  const { store, s } = useApp();
-  const [open, setOpen] = useState(false);
-  const [typed, setTyped] = useState('');
-  const match = typed.trim().toLowerCase() === userId(me);
-  useEffect(() => { if (!open) setTyped(''); }, [open]);
-  return (
-    <section class="card">
-      <h2>حذف الحساب</h2>
-      <p>يحذف حسابك وسجلك من الخادم نهائيًا، ولا يمكن التراجع. صدّر بياناتك أولًا إن أردتها.</p>
-      <Button kind="danger" disabled={!store.canWrite} onClick={() => setOpen(true)}>حذف الحساب…</Button>
-      {open && (
-        <Dialog title="حذف الحساب نهائيًا" onClose={() => setOpen(false)}>
-          <p>للتأكيد اكتب بريدك: <bdi dir="ltr">{me.email}</bdi></p>
-          <Field label="البريد">{(p) => <input {...p} type="email" dir="ltr" autocomplete="off" autocapitalize="none" spellcheck={false} value={typed} onInput={(e) => setTyped(e.currentTarget.value)} />}</Field>
-          <div class="row">
-            <Button kind="danger" busy={s.busy === 'delete'} disabled={!match || !store.canWrite} onClick={() => { setOpen(false); void store.write({ type: 'delete' }); }}>حذف نهائي</Button>
-            <Button onClick={() => setOpen(false)}>رجوع</Button>
-          </div>
-        </Dialog>
-      )}
-    </section>
-  );
-}
-
 function SignOut() {
   const { store, s } = useApp();
   const online = s.live && s.online;
@@ -98,7 +73,7 @@ function SignOut() {
   );
 }
 
-export const AccountTools = ({ me }: { me: Me }) => <><Export /><SignOut /><DeleteAccount me={me} /></>;
+export const AccountTools = () => <><Export /><SignOut /></>;
 
 export function Settings({ me }: { me: Me }) {
   return (
@@ -106,7 +81,7 @@ export function Settings({ me }: { me: Me }) {
       <Title sub={<>{me.name} <bdi dir="ltr">{me.email}</bdi></>}>الإعدادات</Title>
       {me.state !== 'active' ? <Note tone="plain" icon="pause"><p>لا تُغيّر إعدادات البرنامج أثناء التوقيف.</p></Note>
         : me.config && <ConfigForm key={userId(me)} me={me} />}
-      <AccountTools me={me} />
+      <AccountTools />
     </>
   );
 }

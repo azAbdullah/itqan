@@ -42,11 +42,29 @@ describe('setup and opening', () => {
     }
   });
 
-  it('memorization order covers the mushaf once in both directions', () => {
-    const up = orderOf({ ...CONFIG, startPage: 603 } as Config), down = orderOf({ ...CONFIG, startPage: 2, direction: 'from_end' } as Config);
-    expect(up.slice(0, 6)).toEqual([1205, 1206, 1207, 1208, 1, 2]);
-    expect(down.slice(0, 6)).toEqual([3, 4, 1, 2, 1207, 1208]);
-    for (const o of [up, down]) expect(new Set(o).size).toBe(1208);
+  it('memorizes in page order, with a chosen surah or juz first', () => {
+    const plain = orderOf(CONFIG as Config), chosen = orderOf({ ...CONFIG, focus: { fromPage: 582, toPage: 604 } } as Config);
+    expect(plain).toEqual(Array.from({ length: 1208 }, (_, i) => i + 1));
+    expect(chosen.slice(0, 2)).toEqual([1163, 1164]);
+    expect(chosen.slice(45, 48)).toEqual([1208, 1, 2]);
+    expect(new Set(chosen).size).toBe(1208);
+  });
+
+  it('a chosen part goes through repeat and rabt, then page order resumes', async () => {
+    const w = new World(), u = await w.user('a');
+    await u.setup({ ...CONFIG, focus: { fromPage: 603, toPage: 604 } }, []);
+    const seen: number[][][] = [];
+    for (let i = 0; i < 4; i++) {
+      const t = (await u.me()).today!;
+      seen.push([t.repeat, t.rabt, t.hifz]);
+      await u.doAll();
+      expect((await u.post('/api/complete', { day: t.day })).status).toBe(200);
+      w.now = bounds(t.day).fajr + 1;
+    }
+    expect(seen).toEqual([
+      [[], [], [1205, 1206]], [[1205, 1206], [], [1207, 1208]],
+      [[1207, 1208], [1205, 1206], [1, 2]], [[1, 2], [1205, 1206, 1207, 1208], [3, 4]],
+    ]);
   });
 });
 
@@ -197,7 +215,7 @@ describe('absence and suspension', () => {
     w.now = bounds(after(5)).dhuhr;
     const me = await u.me();
     expect(me).toMatchObject({ state: 'suspended', suspendedSince: after(4), chancesLeft: 0, today: null });
-    expect(me.pledge!.version).toBe(1);
+    expect(me.pledge!.version).toBe(2);
     expect(verdicts(w)).toEqual({
       [D]: 'missed', [after(1)]: 'missed', [after(2)]: 'missed', [after(3)]: 'missed', [after(4)]: 'missed', [after(5)]: 'suspended',
     });
@@ -235,7 +253,7 @@ describe('absence and suspension', () => {
     expect(await (await other.w.login('a')).me()).toMatchObject({ state: 'suspended', suspendedSince: after(4) });
   });
 
-  it('a suspended user can read, export, pledge and delete, and nothing else', async () => {
+  it('a suspended user can read, export and pledge, and nothing else', async () => {
     const { w, u } = await started();
     w.now = bounds(after(5)).dhuhr;
     const day = after(6);
@@ -243,9 +261,9 @@ describe('absence and suspension', () => {
       expect([path, (await u.post(`/api/${path}`, body)).body]).toEqual([path, { error: 'suspended' }]);
     }
     for (const path of ['/api/me', '/api/log', '/api/export']) expect((await u.get(path)).status).toBe(200);
-    expect((await u.post('/api/pledge', { version: 2 })).body).toEqual({ error: 'conflict' });
-    expect((await u.post('/api/pledge', { version: 1 })).body.state).toBe('awaiting_approval');
-    expect((await u.post('/api/pledge', { version: 1 })).body.state).toBe('awaiting_approval');
+    expect((await u.post('/api/pledge', { version: 9 })).body).toEqual({ error: 'conflict' });
+    expect((await u.post('/api/pledge', { version: 2 })).body.state).toBe('awaiting_approval');
+    expect((await u.post('/api/pledge', { version: 2 })).body.state).toBe('awaiting_approval');
     expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'pledged'`)[0].n).toBe(1);
     // Waiting opens nothing, however long.
     w.now = bounds(after(8)).dhuhr;
@@ -256,7 +274,7 @@ describe('absence and suspension', () => {
   it('after approval the waiting wird opens, with two chances', async () => {
     const { w, u, me: first } = await started();
     w.now = bounds(after(5)).dhuhr;
-    await u.post('/api/pledge', { version: 1 });
+    await u.post('/api/pledge', { version: 2 });
     const today = after(6);
     w.adminEvent(u.id, 'reopened', today);
     const me = await u.me();
@@ -270,7 +288,7 @@ describe('absence and suspension', () => {
     await u.setup(CONFIG, []);
     w.now = bounds(addDays(d, 4)).dhuhr;
     expect((await u.me()).suspendedSince).toBe(addDays(d, 4));
-    await u.post('/api/pledge', { version: 1 });
+    await u.post('/api/pledge', { version: 2 });
     w.adminEvent(u.id, 'reopened', addDays(d, 5));
     w.now = bounds(addDays(d, 6)).dhuhr;
     expect(await u.me()).toMatchObject({ state: 'active', chancesLeft: 0, misses: [addDays(d, 5), addDays(d, 6)] });
@@ -380,8 +398,8 @@ describe('config', () => {
 
   it.each([
     ['unknown city', { cityId: 'x' }], ['inherited name', { cityId: '__proto__' }], ['method', { method: 'constructor' }],
-    ['adjustment', { fajrAdjust: 31 }], ['fraction', { dhuhrAdjust: 1.5 }], ['units', { dailyUnits: 3 }], ['text number', { startPage: '1' }],
-    ['page', { startPage: 605 }], ['direction', { direction: 'up' }], ['extra field', { userId: 'x' }],
+    ['adjustment', { fajrAdjust: 31 }], ['fraction', { dhuhrAdjust: 1.5 }], ['units', { dailyUnits: 3 }], ['text number', { focus: { fromPage: '1', toPage: 2 } }],
+    ['page', { focus: { fromPage: 600, toPage: 605 } }], ['backwards', { focus: { fromPage: 9, toPage: 2 } }], ['extra field', { userId: 'x' }],
   ])('refuses a bad %s', async (_n, patch) => {
     const { u } = await started();
     expect((await u.post('/api/config', { ...CONFIG, ...patch })).body).toEqual({ error: 'bad_request' });
@@ -513,18 +531,6 @@ describe('concurrency', () => {
     expect(snapshot()).toEqual(before);
     // And a guard on an account that no longer exists aborts too.
     expect(() => w.sql(`INSERT INTO version_guard VALUES ('nobody', 0)`)).toThrow(/stale_version/);
-  });
-
-  it('a request in flight while the account is deleted writes nothing', async () => {
-    const { w, u } = await started();
-    let once = true;
-    w.db.beforeBatch = async (isWrite) => {
-      if (!isWrite || !once) return;
-      once = false;
-      expect((await u.call('DELETE', '/api/account', { confirm: 'a@x.test' })).status).toBe(204);
-    };
-    expect((await u.post('/api/done', { day: D, wird: 'hifz' })).body).toEqual({ error: 'unauthenticated' });
-    for (const t of ['users', 'days', 'events', 'memorized', 'idempotency']) expect(w.sql(`SELECT * FROM ${t}`)).toEqual([]);
   });
 
   it('an error while writing keeps nothing and is not reported as success', async () => {

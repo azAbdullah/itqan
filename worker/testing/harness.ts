@@ -10,7 +10,7 @@ export const CLIENT = 'client-id';
 export const HOUR = 3_600_000;
 export const CONFIG = {
   cityId: 'cairo', method: 'Egyptian', fajrAdjust: 0, dhuhrAdjust: 0,
-  dailyUnits: 2, direction: 'from_start', startPage: 1,
+  dailyUnits: 2, focus: null,
 };
 
 const google = await generateKeyPair('RS256');
@@ -50,6 +50,9 @@ export class World {
   }
   revoke(email: string) {
     this.db.sqlite.prepare('UPDATE invites SET revoked_at = ? WHERE email = ?').run(this.now, email);
+  }
+  restore(email: string) {
+    this.db.sqlite.prepare('UPDATE invites SET revoked_at = NULL, restored_at = ? WHERE email = ?').run(this.now, email);
   }
   sql(text: string, ...args: (string | number | null)[]): any[] {
     return this.db.sqlite.prepare(text).all(...args).map((r) => ({ ...r }));

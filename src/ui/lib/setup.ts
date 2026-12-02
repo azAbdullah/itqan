@@ -57,7 +57,7 @@ export function parseCities(value: unknown): City[] | null {
 export type ConfigErrors = Partial<Record<keyof Config, string>>;
 export function checkConfig(c: Config): ConfigErrors {
   const e: ConfigErrors = {};
-  if (!validPage(c.startPage)) e.startPage = 'أدخل رقم صفحة من ١ إلى ٦٠٤.';
+  if (c.focus && (!validPage(c.focus.fromPage) || !validPage(c.focus.toPage) || c.focus.fromPage > c.focus.toPage)) e.focus = 'أدخل صفحتين من ١ إلى ٦٠٤، والبداية قبل النهاية.';
   if (!c.cityId) e.cityId = 'اختر مدينتك.';
   for (const k of ['fajrAdjust', 'dhuhrAdjust'] as const) {
     if (!Number.isInteger(c[k]) || Math.abs(c[k]) > 30) e[k] = 'التعديل من ٣٠ دقيقة قبل إلى ٣٠ دقيقة بعد.';

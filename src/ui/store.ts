@@ -14,8 +14,7 @@ export type Write =
   | { type: 'config'; config: Config }
   | { type: 'done'; day: Day; wird: WirdKind }
   | { type: 'excuse' | 'complete'; day: Day }
-  | { type: 'pledge'; version: number }
-  | { type: 'delete' };
+  | { type: 'pledge'; version: number };
 
 export interface Notice { tone: 'ok' | 'bad' | 'warn'; text: string }
 
@@ -42,7 +41,7 @@ export interface Deps {
   fetch: Fetch; local: KV; session: KV; now: () => number; uuid: () => string; isOnline: () => boolean;
 }
 
-function requestOf(w: Write, me: Me): { method: string; path: string; body: unknown } {
+function requestOf(w: Write): { method: string; path: string; body: unknown } {
   const post = (path: string, body: unknown) => ({ method: 'POST', path, body });
   switch (w.type) {
     case 'setup': return post('/api/setup', { config: w.config, prior: w.prior });
@@ -51,7 +50,6 @@ function requestOf(w: Write, me: Me): { method: string; path: string; body: unkn
     case 'excuse': return post('/api/excuse', { day: w.day });
     case 'complete': return post('/api/complete', { day: w.day });
     case 'pledge': return post('/api/pledge', { version: w.version });
-    case 'delete': return { method: 'DELETE', path: '/api/account', body: { confirm: me.email } };
   }
 }
 
@@ -63,12 +61,11 @@ export function isRecorded(w: Write, me: Me): boolean {
   const t = me.today;
   switch (w.type) {
     case 'setup': return me.state !== 'setup';
-    case 'config': return me.config !== null && (Object.keys(w.config) as (keyof Config)[]).every((k) => w.config[k] === me.config![k]);
+    case 'config': return me.config !== null && (Object.keys(w.config) as (keyof Config)[]).every((k) => JSON.stringify(w.config[k]) === JSON.stringify(me.config![k]));
     case 'done': return t?.day === w.day && t.doneAt[w.wird] !== undefined;
     case 'excuse': return t?.day === w.day && t.excuseAt !== null;
     case 'complete': return t?.day === w.day && closedVerdict(t.verdict) !== null;
     case 'pledge': return me.state === 'awaiting_approval' || me.state === 'active';
-    case 'delete': return false;
   }
 }
 
@@ -149,7 +146,7 @@ export class AppStore {
       this.set({ notice: { tone: 'bad', text: 'لا اتصال بالخادم. لم يُرسل شيء ولن يُرسل لاحقًا تلقائيًا.' } });
       return false;
     }
-    const { method, path, body } = requestOf(w, me);
+    const { method, path, body } = requestOf(w);
     const { key, retry } = this.intentions.take(intentionId(userId(me), method, path, body));
     const epoch = ++this.epoch;
     this.set({ busy: w.type, busyWird: w.type === 'done' ? w.wird : null, refreshing: false, notice: null, unclear: null });
@@ -160,10 +157,6 @@ export class AppStore {
     this.epoch++;
     this.set({ busy: null, busyWird: null });
 
-    if (reply.kind === 'ok' && w.type === 'delete') {
-      this.leave({ tone: 'ok', text: 'حذف الخادم حسابك، ومُسحت نسختك من هذا الجهاز.' }, true);
-      return true;
-    }
     if (reply.kind === 'ok' && isMe(reply.data)) {
       this.intentions.clear();
       this.accept(reply.data);
@@ -188,11 +181,6 @@ export class AppStore {
     this.set({ unclear: w });
     await this.refresh();
     const now = this.state.me;
-    if (!now && w.type === 'delete') {
-      // The session ended, most likely with the account.
-      this.leave({ tone: 'warn', text: 'انتهت الجلسة ومُسحت بياناتك من هذا الجهاز. لم يصل تأكيد الحذف؛ ادخل مرة أخرى للتحقق منه.' }, true);
-      return false;
-    }
     if (!now || !this.state.live) return false;
     if (isRecorded(w, now)) {
       this.intentions.clear();

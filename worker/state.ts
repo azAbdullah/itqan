@@ -57,14 +57,13 @@ export function placeOf(config: Config): Place {
   };
 }
 
-/** From the starting page in the chosen direction, then whatever is left of the mushaf. */
+/** Pages 1 to 604 in order, with the chosen surah or juz moved to the front. */
 export function orderOf(config: Config): Unit[] {
-  const pages: number[] = [];
-  for (let i = 0; i < PAGES; i++) {
-    const offset = config.direction === 'from_start' ? i : -i;
-    pages.push((config.startPage - 1 + offset + PAGES) % PAGES + 1);
-  }
-  return pages.flatMap((p) => [p * 2 - 1, p * 2]);
+  const pages = Array.from({ length: PAGES }, (_, i) => i + 1);
+  const focus = config.focus ?? null;
+  const first = focus ? pages.filter((p) => p >= focus.fromPage && p <= focus.toPage) : [];
+  return [...first, ...pages.filter((p) => !first.length || p < focus!.fromPage || p > focus!.toPage)]
+    .flatMap((p) => [p * 2 - 1, p * 2]);
 }
 
 export function parseDay(r: DayRecord): DayRow {
@@ -98,6 +97,7 @@ export class UserState {
     private readonly db: D1Database, private readonly userId: string, private readonly plan: PlanRecord,
     public last: DayRow | null, private readonly configs: { effective: Day; config: Config }[],
     private readonly events: StandingEvent[], private readonly shift: -1 | 0 | 1,
+    private readonly pauses: { started_at: number; ended_at: number | null }[],
     private readonly announcement: string | null, private readonly pledgeText: { version: number; text: string } | null,
     public readonly remembered: Remembered | null,
   ) {}
@@ -118,6 +118,7 @@ export class UserState {
       q('SELECT version, text FROM pledge_texts ORDER BY version DESC LIMIT 1'),
       q(`SELECT value FROM settings WHERE key = 'hijri_shift'`),
       q('SELECT request_hash, status, response FROM idempotency WHERE user_id = ? AND key = ?', userId, key),
+      q('SELECT started_at, ended_at FROM pauses WHERE user_id = ?', userId),
     ])).map((r) => r.results);
     const plan = rows[0]![0] as PlanRecord | undefined;
     if (!plan) return null;
@@ -129,6 +130,7 @@ export class UserState {
       (rows[2] as { effective_day: Day; config: string }[]).map((c) => ({ effective: c.effective_day, config: JSON.parse(c.config) })),
       toStanding(events, cancelled),
       shift === 1 || shift === -1 ? shift : 0,
+      rows[8] as { started_at: number; ended_at: number | null }[],
       (rows[4]![0] as { text: string } | undefined)?.text ?? null,
       (rows[5]![0] as { version: number; text: string } | undefined) ?? null,
       (rows[7]![0] as Remembered | undefined) ?? null);
@@ -183,6 +185,9 @@ export class UserState {
         if (this.standingOn(last.day).suspendedSince !== null) {
           // Suspended by the admin while open: no verdict, the same wird waits.
           this.close(last, 'suspended', now);
+        } else if (this.verdictOf(last, now) === 'missed' && this.paused(last.bounds!)) {
+          // The invite was revoked during it: not a miss, the same wird waits.
+          this.close(last, 'suspended', now);
         } else if (this.verdictOf(last, now) === 'missed') {
           this.close(last, 'missed', now);
           this.events.push({ type: 'missed', day: last.day });
@@ -203,6 +208,10 @@ export class UserState {
       }
       this.stepsLeft--;
     }
+  }
+
+  private paused(b: Bounds): boolean {
+    return this.pauses.some((p) => p.started_at < b.dhuhr && (p.ended_at === null || p.ended_at > b.start));
   }
 
   /** Progress as the domain sees it. */

@@ -4,11 +4,14 @@ import type { Config } from '../../shared/api';
 import { Button, Choices, Field, Note, useApp } from '../components';
 import { num, parseNum } from '../lib/format';
 import { call } from '../lib/http';
-import { METHOD_NAME, parseCities, type City, type ConfigErrors } from '../lib/setup';
+import { JUZ_START, juzRange, METHOD_NAME, parseCities, type City, type ConfigErrors } from '../lib/setup';
+import { SURAHS, surahRange } from '../lib/surahs';
 
-/** startPage is null while the typed text is not a number. */
-export type Draft = Omit<Config, 'startPage'> & { startPage: number | null };
-export const toConfig = (d: Draft): Config => ({ ...d, startPage: d.startPage ?? 0 });
+export type Draft = Config;
+export const toConfig = (d: Draft): Config => ({
+  cityId: d.cityId, method: d.method, fajrAdjust: d.fajrAdjust, dhuhrAdjust: d.dhuhrAdjust,
+  dailyUnits: d.dailyUnits, focus: d.focus ?? null,
+});
 
 interface Props { value: Draft; errors: ConfigErrors; onChange: (patch: Partial<Draft>) => void }
 
@@ -17,15 +20,33 @@ export const AmountField = ({ value, onChange }: Props) => (
     options={[{ value: 1 as const, label: 'نصف صفحة' }, { value: 2 as const, label: 'صفحة' }, { value: 4 as const, label: 'صفحتان' }]} />
 );
 
-export function DirectionFields({ value, errors, onChange }: Props) {
+/** A page that is not a number yet is kept as 0, which checkConfig refuses. */
+export function FocusFields({ value, errors, onChange }: Props) {
+  const focus = value.focus ?? null;
+  const pick = (v: string) => {
+    if (v === '') return onChange({ focus: null });
+    const n = Number(v.slice(1));
+    onChange({ focus: v[0] === 's' ? surahRange(n) : juzRange(n) });
+  };
   return (
     <>
-      <Choices legend="اتجاه الحفظ" value={value.direction}
-        onChange={(direction) => onChange({ direction, ...(value.startPage === 1 || value.startPage === 604 ? { startPage: direction === 'from_start' ? 1 : 604 } : {}) })}
-        options={[{ value: 'from_start' as const, label: 'من أول المصحف' }, { value: 'from_end' as const, label: 'من آخر المصحف' }]} />
-      <Field label="صفحة البداية" hint="رقم الصفحة في مصحف المدينة، من ١ إلى ٦٠٤." error={errors.startPage}>{(p) => (
-        <NumberInput p={p} value={value.startPage} onChange={(startPage) => onChange({ startPage })} />)}
+      <p>الحفظ بالترتيب من صفحة ١ إلى ٦٠٤. يمكنك تقديم سورة أو جزء، ثم يعود الترتيب تلقائيًا. ما تحفظه يدخل تكرار الأمس والربط والمراجعة كالمعتاد.</p>
+      <Field label="تقديم سورة أو جزء (اختياري)">{(p) => (
+        <select {...p} value="" onChange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) pick(v); }}>
+          <option value="">{focus ? 'تغيير الاختيار…' : 'بالترتيب'}</option>
+          <optgroup label="الأجزاء">{JUZ_START.map((_, i) => <option key={i} value={`j${i + 1}`}>الجزء {num(i + 1)}</option>)}</optgroup>
+          <optgroup label="السور">{SURAHS.map((x) => <option key={x.number} value={`s${x.number}`}>{x.name}</option>)}</optgroup>
+        </select>)}
       </Field>
+      {focus && (
+        <>
+          <div class="row">
+            <Field label="من صفحة" error={errors.focus}>{(p) => <NumberInput p={p} value={focus.fromPage} onChange={(n) => onChange({ focus: { ...focus, fromPage: n ?? 0 } })} />}</Field>
+            <Field label="إلى صفحة" hint="راجع صفحة النهاية في مصحفك.">{(p) => <NumberInput p={p} value={focus.toPage} onChange={(n) => onChange({ focus: { ...focus, toPage: n ?? 0 } })} />}</Field>
+          </div>
+          <Button onClick={() => onChange({ focus: null })}>العودة إلى الترتيب</Button>
+        </>
+      )}
     </>
   );
 }
@@ -33,7 +54,7 @@ export function DirectionFields({ value, errors, onChange }: Props) {
 export function NumberInput({ p, value, onChange }: { p: object; value: number | null; onChange: (n: number | null) => void }) {
   const [text, setText] = useState(value === null ? '' : num(value));
   // Follow changes from outside without rewriting what is being typed.
-  useEffect(() => { if (parseNum(text) !== value && value !== null) setText(num(value)); }, [value]);
+  useEffect(() => { if ((parseNum(text) ?? 0) !== value && value !== null) setText(num(value)); }, [value]);
   return <input {...p} type="text" inputMode="numeric" autocomplete="off" value={text}
     onInput={(e) => { setText(e.currentTarget.value); onChange(parseNum(e.currentTarget.value)); }} />;
 }

@@ -3,9 +3,9 @@ import type { PriorRange } from '../../shared/api';
 import { Button, Field, Note, Title, useApp } from '../components';
 import { num } from '../lib/format';
 import { checkConfig, countPages, covers, JUZ_START, juzRange, mergeRanges, removeRange, validPage } from '../lib/setup';
-import { AmountField, DirectionFields, NumberInput, PlaceFields, toConfig, type Draft } from './ConfigFields';
+import { AmountField, FocusFields, NumberInput, PlaceFields, toConfig, type Draft } from './ConfigFields';
 
-const STEPS = ['مقدار الحفظ', 'الاتجاه والبداية', 'المحفوظ سابقًا', 'المدينة والمواقيت'];
+const STEPS = ['مقدار الحفظ', 'ترتيب الحفظ', 'المحفوظ سابقًا', 'المدينة والمواقيت'];
 
 function Prior({ prior, onChange }: { prior: PriorRange[]; onChange: (r: PriorRange[]) => void }) {
   const [from, setFrom] = useState<number | null>(null), [to, setTo] = useState<number | null>(null);
@@ -49,10 +49,10 @@ export function Setup() {
   const { store, s } = useApp();
   const [step, setStep] = useState(0);
   const [tried, setTried] = useState(false);
-  const [value, setValue] = useState<Draft>({ dailyUnits: 2, direction: 'from_start', startPage: 1, cityId: '', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0 });
+  const [value, setValue] = useState<Draft>({ dailyUnits: 2, focus: null, cityId: '', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0 });
   const [prior, setPrior] = useState<PriorRange[]>([]);
   const errors = checkConfig(toConfig(value));
-  const stepOk = [true, !errors.startPage, true, !errors.cityId && !errors.fajrAdjust && !errors.dhuhrAdjust][step];
+  const stepOk = [true, !errors.focus, true, !errors.cityId && !errors.fajrAdjust && !errors.dhuhrAdjust][step];
   const props = { value, errors: tried ? errors : {}, onChange: (p: Partial<Draft>) => setValue((v) => ({ ...v, ...p })) };
   const go = (n: number) => { setTried(false); setStep(n); };
   const next = () => {
@@ -66,7 +66,7 @@ export function Setup() {
       <progress value={step + 1} max={4} aria-label="تقدم الإعداد" />
       <div class="card">
         {step === 0 && <AmountField {...props} />}
-        {step === 1 && <DirectionFields {...props} />}
+        {step === 1 && <FocusFields {...props} />}
         {step === 2 && <Prior prior={prior} onChange={setPrior} />}
         {step === 3 && <PlaceFields {...props} />}
       </div>

@@ -15,7 +15,6 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/setup', { config: CONFIG, prior: [] }], ['POST', '/api/config', CONFIG],
   ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D }],
   ['POST', '/api/complete', { day: D }], ['POST', '/api/pledge', { version: 1 }],
-  ['DELETE', '/api/account', { confirm: 'a@x.test' }],
 ];
 const READS = ['/api/me', '/api/log', '/api/export'];
 const TABLES = ['users', 'plan_state', 'configs', 'days', 'memorized', 'events', 'idempotency'];
@@ -82,7 +81,7 @@ describe('one user cannot reach another', () => {
   it('no route reads or changes anything of the other user, whatever it names', async () => {
     const w = new World(), a = await w.user('alpha'), b = await w.user('beta');
     await a.setup(CONFIG, [{ fromPage: 1, toPage: 20 }]);
-    await b.setup({ ...CONFIG, startPage: 300 }, []);
+    await b.setup({ ...CONFIG, focus: { fromPage: 300, toPage: 310 } }, []);
     await a.doAll();
     const key = randomUUID();
     await a.post('/api/excuse', { day: D }, { key });
@@ -93,7 +92,7 @@ describe('one user cannot reach another', () => {
       for (const id of ['userId', 'user_id', 'sub', 'email']) {
         expect((await b.call(m, p, { ...body, [id]: a.id })).body).toEqual({ error: 'bad_request' });
       }
-      if (m !== 'DELETE') await b.call(m, p, body);
+      await b.call(m, p, body);
       expect((await b.call(m, `${p}?userId=${a.id}`, body)).status).toBe(400);
     }
     // A's idempotency key means nothing to B.
@@ -103,13 +102,9 @@ describe('one user cannot reach another', () => {
       expect((await b.get(`${p}?userId=${a.id}`)).status).toBe(400);
       expect((await b.call('GET', p, undefined, { headers: { 'X-User-Id': a.id } })).status).toBe(200);
     }
-    // Deleting names one's own address only.
-    expect((await b.call('DELETE', '/api/account', { confirm: 'alpha@x.test' })).body).toEqual({ error: 'bad_request' });
     // A's CSRF token does not work with B's session.
     expect((await b.post('/api/complete', { day: D }, { headers: { 'X-CSRF-Token': a.csrf } })).body).toEqual({ error: 'forbidden' });
-    expect((await b.call('DELETE', '/api/account', { confirm: 'beta@x.test' })).status).toBe(204);
     expect(dump(w, a.id)).toEqual(before);
-    expect(dump(w, b.id).flat()).toEqual([]);
     expect((await a.me()).name).toBe('alpha');
   });
 });
@@ -323,14 +318,14 @@ describe('Google login', () => {
 });
 
 describe('revoked', () => {
-  it('revoking kills sessions at once; a new login can only see the state, export and delete', async () => {
+  it('revoking kills sessions at once; a new login can only see the state and export', async () => {
     const { w, u } = await ready();
     w.revoke('a@x.test');
     expect((await u.get('/api/me')).status).toBe(401);
     const v = await w.login('a');
     expect(await v.me()).toMatchObject({ state: 'revoked', today: null });
     const before = dump(w);
-    for (const [m, p, b] of WRITES.filter(([m]) => m !== 'DELETE')) {
+    for (const [m, p, b] of WRITES) {
       expect((await v.call(m, p, b)).body).toEqual({ error: 'forbidden' });
     }
     expect((await v.get('/api/log')).body).toEqual({ error: 'forbidden' });
@@ -338,29 +333,40 @@ describe('revoked', () => {
     expect((await v.me()).misses).toEqual([]);
     expect(dump(w)).toEqual(before);
     expect((await v.get('/api/export')).body.days).toHaveLength(1);
-    expect((await v.call('DELETE', '/api/account', { confirm: 'A@x.test ' })).status).toBe(204);
-    expect(dump(w).flat()).toEqual([]);
   });
 
-  it('deleting an invite has the same effect', async () => {
+  it('counts the revoked time as suspended, with no miss, and the same wird waits', async () => {
     const { w, u } = await ready();
-    w.sql('DELETE FROM invites');
-    expect((await u.get('/api/me')).status).toBe(401);
-    expect((await (await w.login('a')).me()).state).toBe('revoked');
+    const wird = (await u.me()).today!;
+    w.revoke('a@x.test');
+    w.now += 10 * 24 * HOUR;
+    w.restore('a@x.test');
+    const me = await (await w.login('a')).me();
+    expect(me).toMatchObject({ state: 'active', misses: [], chancesLeft: 4 });
+    expect([me.today!.review, me.today!.hifz, me.today!.isRepeat]).toEqual([wird.review, wird.hifz, true]);
+    const days = w.sql('SELECT verdict FROM days WHERE verdict IS NOT NULL');
+    expect(days.length).toBeGreaterThanOrEqual(9);
+    expect(new Set(days.map((d) => d.verdict))).toEqual(new Set(['suspended']));
+  });
+
+  it('a miss after the invite is restored counts again', async () => {
+    const { w } = await ready();
+    w.revoke('a@x.test');
+    w.now += 3 * 24 * HOUR;
+    w.restore('a@x.test');
+    const v = await w.login('a'), day = (await v.me()).today!.day;
+    w.now = boundsOf(addDays(day, 1), place).dhuhr;
+    expect((await v.me()).misses).toEqual([addDays(day, 1)]);
   });
 });
 
-describe('account deletion', () => {
-  it('needs the exact email, removes everything, and does not give a fresh start without a new invite', async () => {
+describe('accounts are never deleted', () => {
+  it('has no route and the database refuses it', async () => {
     const { w, u } = await ready();
-    w.now = boundsOf(addDays(D, 5), place).dhuhr;
-    expect((await u.me()).state).toBe('suspended');
-    for (const confirm of ['', 'yes', 'b@x.test', null, 1]) {
-      expect((await u.call('DELETE', '/api/account', { confirm })).body).toEqual({ error: 'bad_request' });
-    }
-    expect((await u.call('DELETE', '/api/account', { confirm: 'a@x.test' })).status).toBe(204);
-    for (const t of [...TABLES, 'sessions', 'invites', 'account_deletions', 'imports', 'legacy']) expect(w.sql(`SELECT * FROM ${t}`)).toEqual([]);
-    expect((await w.googleLogin()).headers.get('Location')).toBe('/?error=not_invited');
+    expect((await u.call('DELETE', '/api/account', { confirm: 'a@x.test' })).status).toBe(404);
+    expect(() => w.sql('DELETE FROM users')).toThrow();
+    expect(() => w.sql('DELETE FROM invites')).toThrow(/invite_in_use/);
+    expect((await u.me()).state).toBe('active');
   });
 });
 

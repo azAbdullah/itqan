@@ -176,9 +176,9 @@ describe('setup', () => {
     expect([countPages(input), covers(input, { fromPage: 3, toPage: 18 }), covers(input, { fromPage: 3, toPage: 21 })]).toEqual([20, true, false]);
   });
   it('checks the config and the city list', () => {
-    const c = { cityId: 'x', method: 'Egyptian' as const, fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2 as const, direction: 'from_start' as const, startPage: 1 };
+    const c = { cityId: 'x', method: 'Egyptian' as const, fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2 as const, focus: null };
     expect(checkConfig(c)).toEqual({});
-    expect(Object.keys(checkConfig({ ...c, cityId: '', startPage: 605, fajrAdjust: 31 })).sort()).toEqual(['cityId', 'fajrAdjust', 'startPage']);
+    expect(Object.keys(checkConfig({ ...c, cityId: '', focus: { fromPage: 9, toPage: 605 }, fajrAdjust: 31 })).sort()).toEqual(['cityId', 'fajrAdjust', 'focus']);
     expect(parseCities([{ id: 'a', name: 'b', method: 'Dubai', latitude: 1 }, { id: 'a', name: 'b', method: 'toString' }])).toHaveLength(1);
     expect(parseCities({})).toBeNull();
   });

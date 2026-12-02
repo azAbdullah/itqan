@@ -155,6 +155,20 @@ describe('wirds', () => {
     expect(pages(next.repeat)).toEqual([101]);
     expect(pages(next.hifz)).toEqual([102]);
   });
+  it('keeps mushaf order when juz 1, then 29, then 5 were memorized', () => {
+    let plan = emptyPlan();
+    const add = (p: number, on: string) => { plan = memorize(plan, page(p), on); };
+    for (const p of [1, 2, 3]) add(p, '2026-11-20');
+    for (const p of [562, 563]) add(p, '2026-11-01'); // leaves rabt first, from the middle
+    for (const p of [82, 83]) add(p, '2026-11-25');
+    plan = { ...plan, pendingRepeat: new Set() };
+    const at = (day: string) => freshAssignment(plan, day).assignment;
+    expect(pages(at('2026-12-01').rabt)).toEqual([1, 2, 3, 82, 83, 562, 563]);
+    expect(pages(at('2026-12-02').rabt)).toEqual([1, 2, 3, 82, 83]);
+    expect(pages(at('2026-12-02').review.map((i) => i.unit))).toEqual([562]);
+    const parts = freshAssignment(plan, '2027-01-30').plan.cycle;
+    expect(parts?.kind === 'even' && pages(parts.parts.flat())).toEqual([1, 2, 3, 82, 83, 562, 563]);
+  });
   it('splits evenly, completely, and never splits a page', () => {
     fc.assert(fc.property(fc.uniqueArray(fc.integer({ min: 1, max: UNITS })), (units) => {
       const parts = splitEvenly(units), sizes = parts.map((p) => pages(p).length);

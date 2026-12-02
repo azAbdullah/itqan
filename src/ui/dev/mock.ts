@@ -48,7 +48,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
     : isDay ? 'active' : 'suspended';
   let signedIn = state !== 'signin';
   let config: Me['config'] = state === 'setup' ? null
-    : { cityId: 'makkah', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2, direction: 'from_start', startPage: 1 };
+    : { cityId: 'makkah', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2, focus: null };
   const log: LogDay[] = Array.from({ length: 45 }, (_, i) => {
     const verdict = (['done', 'caught_up', 'excused', 'missed', 'suspended'] as LogVerdict[])[i % 5]!;
     const at = base - (i + 1) * 24 * HOUR;
@@ -101,7 +101,6 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
       }
       case '/api/pledge': account = 'awaiting_approval'; break;
       case '/auth/logout': signedIn = false; return new Response(null, { status: 204 });
-      case '/api/account': signedIn = false; return new Response(null, { status: 204 });
       default: return refuse('bad_request', 400);
     }
     return json(me());
