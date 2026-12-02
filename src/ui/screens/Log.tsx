@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { WirdKind } from '../../domain/verdict';
 import type { LegacyRow, LogDay, LogVerdict } from '../../shared/api';
 import { Button, Field, Note, Title, useApp, Verdict } from '../components';
-import { amount, asItems, dateTime, dayName, formatRanges, groupPages, num, pageLabel, parseNum } from '../lib/format';
+import { amount, asItems, dateTime, dayName, formatRanges, groupPages, num, pageLabel, parseNum, time } from '../lib/format';
 import { call } from '../lib/http';
 import { appendDays, filterLog, parseLog } from '../lib/log';
 import { validPage } from '../lib/setup';
@@ -44,10 +44,10 @@ export function useLog(user: string, version: string): LogState {
   };
 }
 
-/** Days from the earlier program, shown as they were there. */
-function Legacy() {
+/** Days from the earlier program, shown as they were there, in the same list. */
+function useLegacy(): LegacyRow[] {
   const { store, s } = useApp();
-  const [rows, setRows] = useState<LegacyRow[] | null>(null);
+  const [rows, setRows] = useState<LegacyRow[]>([]);
   useEffect(() => {
     if (!s.online) return;
     let live = true;
@@ -57,26 +57,46 @@ function Legacy() {
     });
     return () => { live = false; };
   }, [s.online, store]);
-  if (!rows?.length) return null;
-  const range = (p: [number, number] | null) => (p ? (p[0] === p[1] ? num(p[0]) : `${num(p[0])}–${num(p[1])}`) : null);
-  const count = (x: LegacyRow['status']) => num(rows.filter((r) => r.status === x).length);
+  return rows;
+}
+
+const span = (p: [number, number] | null): string | null => (p ? (p[0] === p[1] ? num(p[0]) : `${num(p[0])}–${num(p[1])}`) : null);
+const clock = (t: string): string => t.slice(0, 5).replace(/\d/g, (c) => num(Number(c)));
+const inside = (p: [number, number] | null, page: number): boolean => p !== null && p[0] <= page && page <= p[1];
+const legacyMatches = (r: LegacyRow, verdict: LogVerdict | 'all', page: number | null): boolean =>
+  (verdict === 'all' || r.status === verdict) && (page === null || inside(r.hifz, page) || inside(r.rabt, page) || inside(r.review, page));
+
+/** The four wirds of a day, always in the same places. */
+function Cells({ hifz, repeat, rabt, review }: Record<'hifz' | 'repeat' | 'rabt' | 'review', string | null>) {
   return (
-    <details class="card">
-      <summary>سجل مستورد من برنامج سابق ({num(rows.length)} يومًا)</summary>
-      <p class="hint">إتمام {count('done')}، إتمام بعذر {count('excused')}، تفريط {count('missed')}. كما كانت هناك، ولا تُحتسب في التوقيف.</p>
-      <ul class="days">
-        {rows.map((r) => (
-          <li key={r.day} class="card day">
-            <span class="day-name">{dayName(r.day)}</span>
-            <Verdict verdict={r.status} />
-            <span class="hint">
-              {[r.hifz && `الحفظ: ${range(r.hifz)}`, r.rabt && `الربط: ${range(r.rabt)}`, r.review && `المراجعة: ${range(r.review)}`,
-                r.time && `الوقت المسجّل: ${r.time.replace(/\d/g, (c) => num(Number(c)))}`, r.dateInferred && 'التاريخ مستنتج'].filter(Boolean).join('، ')}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </details>
+    <dl class="cells">
+      {([['الحفظ', hifz], ['تكرار الأمس', repeat], ['الربط', rabt], ['المراجعة', review]] as const).map(([k, v]) => (
+        <div key={k}><dt>{k}</dt><dd>{v ?? '—'}</dd></div>
+      ))}
+    </dl>
+  );
+}
+
+function LegacyCard({ r }: { r: LegacyRow }) {
+  return (
+    <li class={`card day l-${r.status}`}>
+      <div class="day-head"><span class="day-name">{dayName(r.day)}</span><Verdict verdict={r.status} /></div>
+      {r.status !== 'missed' && <Cells hifz={span(r.hifz)} repeat={r.repeat === null ? null : r.repeat === 0 ? 'لا يوجد' : `${num(r.repeat)} مرات`} rabt={span(r.rabt)} review={span(r.review)} />}
+      <span class="hint">{['مستورد', r.programDay && `اليوم ${num(r.programDay)}`, r.time && `الإتمام ${clock(r.time)}`, r.dateInferred && 'التاريخ مستنتج', r.status === 'done' && !r.detailsRead && 'الربط والمراجعة غير مسجلين'].filter(Boolean).join('، ')}</span>
+    </li>
+  );
+}
+
+function DayCard({ d }: { d: LogDay }) {
+  const text = (u: number[]) => (u.length ? formatRanges(asItems(u)).text : null);
+  return (
+    <li>
+      <a class={`card day l-${d.verdict}`} href={`#/log/${d.day}`}>
+        <div class="day-head"><span class="day-name">{dayName(d.day)}</span><Verdict verdict={d.verdict} cancelled={d.cancelledMiss} /></div>
+        <Cells hifz={text(d.hifz)} repeat={text(d.repeat)} rabt={text(d.rabt)} review={d.review.length ? formatRanges(d.review).text : null} />
+        <span class="hint">{[d.completedAt !== null && `الإتمام ${time(d.completedAt)}`, d.excuseAt !== null && 'عذر عن الحفظ', d.isRepeat && 'إعادة', 'اضغط للتفاصيل'].filter(Boolean).join('، ')}</span>
+      </a>
+    </li>
   );
 }
 
@@ -100,37 +120,29 @@ export function Log({ log }: { log: LogState }) {
   const [text, setText] = useState('');
   const page = parseNum(text), bad = text.trim() !== '' && !validPage(page);
   const shown = bad ? [] : filterLog(log.days, verdict, page);
+  const legacy = useLegacy();
+  const old = bad || log.next ? [] : legacy.filter((r) => legacyMatches(r, verdict, page));
+  const count = (f: LogVerdict | 'all') => (bad ? 0 : filterLog(log.days, f, page).length + (log.next ? 0 : legacy.filter((r) => legacyMatches(r, f, page)).length));
   const filtering = verdict !== 'all' || text.trim() !== '';
   return (
     <>
       <Title>السجل</Title>
-      <div class="card">
-        <Field label="الحكم">{(p) => (
-          <select {...p} value={verdict} onChange={(e) => setVerdict(e.currentTarget.value as LogVerdict | 'all')}>
-            {FILTERS.map((f) => <option key={f} value={f}>{f === 'all' ? 'كل الأيام' : VERDICT_NAME[f]}</option>)}
-          </select>)}
-        </Field>
-        <Field label="بحث برقم الصفحة" error={bad ? 'أدخل رقم صفحة من ١ إلى ٦٠٤.' : undefined}>{(p) => (
-          <input {...p} type="text" inputMode="numeric" autocomplete="off" value={text} onInput={(e) => setText(e.currentTarget.value)} />)}
-        </Field>
-        {log.started && <p class="hint">{filtering ? `النتائج ${num(shown.length)} من ` : ''}{num(log.days.length)} يومًا محمّلًا{log.next ? '. توجد أيام أقدم لم تُحمّل بعد.' : '.'}</p>}
+      <div class="chips" role="group" aria-label="تصفية بالحكم">
+        {FILTERS.map((f) => <button key={f} type="button" class="chip" aria-pressed={verdict === f} onClick={() => setVerdict(f)}>
+          {f === 'all' ? 'الكل' : VERDICT_NAME[f]} <b>{num(count(f))}</b></button>)}
       </div>
+      <Field label="بحث برقم الصفحة" error={bad ? 'أدخل رقم صفحة من ١ إلى ٦٠٤.' : undefined}>{(p) => (
+        <input {...p} type="text" inputMode="numeric" autocomplete="off" value={text} onInput={(e) => setText(e.currentTarget.value)} />)}
+      </Field>
+      {log.next && <p class="hint">توجد أيام أقدم لم تُحمّل بعد، والأعداد للمحمّل فقط.</p>}
       <Problem log={log} online={online} />
       <ul class="days">
-        {shown.map((d) => (
-          <li key={d.day}>
-            <a class="card day" href={`#/log/${d.day}`}>
-              <span class="day-name">{dayName(d.day)}</span>
-              <Verdict verdict={d.verdict} cancelled={d.cancelledMiss} />
-              <span class="hint">الحفظ: {d.hifz.length ? formatRanges(asItems(d.hifz)).text : 'لا يوجد'}{d.isRepeat ? '، إعادة' : ''}</span>
-            </a>
-          </li>
-        ))}
+        {shown.map((d) => <DayCard key={d.day} d={d} />)}
+        {old.map((r) => <LegacyCard key={r.day} r={r} />)}
       </ul>
-      {log.started && !log.loading && !log.error && shown.length === 0 && !bad && <p class="center">{filtering ? 'لا نتائج في الأيام المحمّلة.' : 'لا أيام في السجل بعد.'}</p>}
+      {log.started && !log.loading && !log.error && shown.length + old.length === 0 && !bad && <p class="center">{filtering ? 'لا نتائج في الأيام المحمّلة.' : 'لا أيام في السجل بعد.'}</p>}
       {log.loading && <p class="center" role="status">جارٍ تحميل السجل…</p>}
       {log.next && !log.error && <Button disabled={log.loading || !online} onClick={() => void log.more()}>{filtering ? 'تابع البحث في الأيام الأقدم' : 'عرض أيام أقدم'}</Button>}
-      <Legacy />
     </>
   );
 }

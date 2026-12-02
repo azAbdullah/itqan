@@ -8,7 +8,7 @@ import { boundaryDelay, deadline } from '../lib/clock';
 import { addCount, draftKey, HIFZ_STEPS, loadDraft, markKey, stepKey, TARGET, toggleCheck, type Draft } from '../lib/drafts';
 import { amount, asItems, dateTime, dayName, duration, formatRanges, groupPages, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
-import { todayView, WIRD_NAME, WIRD_ORDER } from '../lib/view';
+import { todayView, WIRD_NAME } from '../lib/view';
 
 /** Asks the server at the boundary; this clock only decides when to ask. */
 function Countdown({ label, at }: { label: string; at: number }) {
@@ -86,63 +86,107 @@ function Counter({ wird, items, start, d, onClose }: { wird: WirdKind; items: Re
   );
 }
 
-function Wird({ wird, today, d, locked }: { wird: WirdKind; today: TodayData; d: DraftApi; locked: boolean }) {
-  const { store, s } = useApp();
-  const [counter, setCounter] = useState<number | null>(null);
-  const items: ReviewItem[] = wird === 'review' ? today.review : asItems(today[wird]);
-  const pages = groupPages(items), ranges = formatRanges(items);
-  const doneAt = today.doneAt[wird], target = TARGET[wird];
-  const excused = wird === 'hifz' && today.excuseAt !== null && doneAt === undefined;
-  const marked = pages.filter((p) => d.draft.checks[markKey(wird, pageKey(p))]).length;
-  const name = WIRD_NAME[wird];
-  const stepsLeft = wird === 'hifz' ? HIFZ_STEPS.filter((x) => !d.draft.checks[stepKey(x.id)]).length : 0;
+interface RowProps { wird: WirdKind; today: TodayData; d: DraftApi; locked: boolean; n: number }
 
-  if (items.length === 0) return <section class="card wird empty"><h2>{name}</h2><p>لا يوجد اليوم</p></section>;
+/** The marks of a wird's pages, with its counters; drafts on this device only. */
+function Marks({ wird, items, d }: { wird: WirdKind; items: ReviewItem[]; d: DraftApi }) {
+  const [counter, setCounter] = useState<number | null>(null);
+  const pages = groupPages(items), target = TARGET[wird], name = WIRD_NAME[wird];
+  const marked = pages.filter((p) => d.draft.checks[markKey(wird, pageKey(p))]).length;
   return (
-    <section class={`card wird ${doneAt === undefined ? '' : 'is-done'}`} aria-labelledby={`w-${wird}`}>
-      <div class="wird-head">
-        <h2 id={`w-${wird}`}>{name}</h2>
-        {doneAt !== undefined ? <span class="badge v-done"><Icon name="check" /> سُجّل {time(doneAt)}</span>
-          : excused ? <span class="badge v-excused"><Icon name="shield" /> عذر مسجّل</span>
-            : <span class="badge"><Icon name="dot" /> لم يُسجّل</span>}
-      </div>
-      <p class="pages"><span class="sr">{ranges.spoken}</span><span aria-hidden="true">{ranges.text}</span></p>
-      {wird === 'hifz' && <p class="hint">{[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join('، ')}{pages.some((p) => p.part !== 'full') && '. قف عند أقرب نهاية آية لوسط الصفحة.'}</p>}
-      <p class="hint">{amount(items)}{target ? `، التكرار ${num(target)} لكل صفحة` : ''}</p>
-      {!locked && doneAt === undefined && (
-        <>
-          {wird === 'hifz' && (
-            <fieldset class="steps">
-              <legend>خطوات الحفظ قبل التكرار</legend>
-              <ul class="marks">
-                {HIFZ_STEPS.map((x) => (
-                  <li key={x.id}><label class="mark"><input type="checkbox" checked={!!d.draft.checks[stepKey(x.id)]} onChange={() => d.toggle(stepKey(x.id))} /><span>{x.label} <span class="hint">({x.hint})</span></span></label></li>
-                ))}
-              </ul>
-            </fieldset>
-          )}
-          <details class="drafts" open={pages.length <= 4}>
-            <summary>علاماتي على هذا الجهاز ({num(marked)} من {num(pages.length)})</summary>
-            <p class="hint">مسودة للمساعدة فقط، ليست تسجيلًا.</p>
-            <ul class="marks">
-              {pages.map((p, i) => {
-                const key = markKey(wird, pageKey(p)), n = d.draft.counts[key] ?? 0;
-                return (
-                  <li key={key}>
-                    <label class="mark"><input type="checkbox" checked={!!d.draft.checks[key]} onChange={() => d.toggle(key)} /><span><span class="sr">{name}، صفحة </span>{pageLabel(p)}</span></label>
-                    {target && <button type="button" class="btn b-plain" onClick={() => setCounter(i)} aria-label={`عدّاد تكرار صفحة ${pageLabel(p)}، ${num(n)} من ${num(target)}`}>
-                      {num(n)} من {num(target)}{n >= target && <Icon name="check" />}</button>}
-                  </li>
-                );
-              })}
-            </ul>
-          </details>
-          <Button kind={excused ? 'plain' : 'main'} busy={s.busy === 'done' && s.busyWird === wird} disabled={!store.canWrite || stepsLeft > 0}
-            onClick={() => void store.write({ type: 'done', day: today.day, wird })}>تم: {name}</Button>
-          {stepsLeft > 0 && <p class="hint">علّم خطوات الحفظ أولًا، بقي {num(stepsLeft)}.</p>}
-        </>
-      )}
+    <>
+      <details class="drafts" open={pages.length <= 2}>
+        <summary>علاماتي ({num(marked)} من {num(pages.length)})</summary>
+        <ul class="marks">
+          {pages.map((p, i) => {
+            const key = markKey(wird, pageKey(p)), n = d.draft.counts[key] ?? 0;
+            return (
+              <li key={key}>
+                <label class="mark"><input type="checkbox" checked={!!d.draft.checks[key]} onChange={() => d.toggle(key)} /><span><span class="sr">{name}، صفحة </span>{pageLabel(p)}</span></label>
+                {target && <button type="button" class="btn b-plain" onClick={() => setCounter(i)} aria-label={`عدّاد تكرار صفحة ${pageLabel(p)}، ${num(n)} من ${num(target)}`}>
+                  {num(n)} من {num(target)}{n >= target && <Icon name="check" />}</button>}
+              </li>
+            );
+          })}
+        </ul>
+      </details>
       {counter !== null && counter < pages.length && <Counter wird={wird} items={items} start={counter} d={d} onClose={() => setCounter(null)} />}
+    </>
+  );
+}
+
+/** A wird as one row of the plan: what to read, and the button that records it on the server. */
+function Wird({ wird, today, d, locked, n }: RowProps) {
+  const { store, s } = useApp();
+  const items: ReviewItem[] = wird === 'review' ? today.review : asItems(today[wird]);
+  const ranges = formatRanges(items), doneAt = today.doneAt[wird], target = TARGET[wird], name = WIRD_NAME[wird];
+  const excused = wird === 'hifz' && today.excuseAt !== null && doneAt === undefined;
+  const stepsLeft = wird === 'hifz' ? HIFZ_STEPS.filter((x) => !d.draft.checks[stepKey(x.id)]).length : 0;
+  const title = wird === 'hifz' ? 'تكرار الوجه غيبًا' : wird === 'repeat' ? name : `${name} غيبًا`;
+  return (
+    <li class={`step ${doneAt === undefined ? '' : 'is-done'} ${items.length ? '' : 'empty'}`}>
+      <span class="step-n" aria-hidden="true">{doneAt === undefined ? num(n) : <Icon name="check" />}</span>
+      <div class="step-body">
+        <div class="step-line">
+          <div class="step-text">
+            <strong>{title}</strong>
+            {items.length === 0 ? <span class="hint">لا يوجد اليوم</span> : (
+              <span class="step-pages"><span class="sr">{ranges.spoken}</span><span aria-hidden="true">{ranges.text}</span>
+                <span class="hint"> ({target ? `التكرار ${num(target)}` : amount(items)})</span></span>
+            )}
+          </div>
+          {items.length > 0 && (doneAt !== undefined ? <span class="badge v-done">سُجّل {time(doneAt)}</span>
+            : excused ? <span class="badge v-excused">عذر</span>
+              : !locked && <Button kind="main" busy={s.busy === 'done' && s.busyWird === wird} disabled={!store.canWrite || stepsLeft > 0} aria-label={`تم: ${name}`}
+                onClick={() => void store.write({ type: 'done', day: today.day, wird })}>تم</Button>)}
+        </div>
+        {items.length > 0 && !locked && doneAt === undefined && (
+          <>
+            {stepsLeft > 0 && <p class="hint">علّم الخطوات السابقة أولًا، بقي {num(stepsLeft)}.</p>}
+            <Marks wird={wird} items={items} d={d} />
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** Today's plan in order: the new page and its steps, then yesterday's, rabt and review. */
+function PlanList({ today, d, locked }: { today: TodayData; d: DraftApi; locked: boolean }) {
+  const pages = groupPages(asItems(today.hifz));
+  const hifzDone = today.doneAt.hifz !== undefined, hasHifz = pages.length > 0;
+  let n = 0;
+  return (
+    <section class="card plan" aria-labelledby="plan-h">
+      <h2 id="plan-h">خطة اليوم بالترتيب</h2>
+      <ol class="steps">
+        {hasHifz ? (
+          <>
+            <li class={`step ${hifzDone ? 'is-done' : ''}`}>
+              <span class="step-n" aria-hidden="true">{num(++n)}</span>
+              <div class="step-body"><div class="step-line"><div class="step-text"><strong>رقم الوجه</strong>
+                <span class="step-pages">{pages.map(pageLabel).join('، ')}<span class="hint"> ({[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join("، ")})</span></span>
+                {pages.some((p) => p.part !== 'full') && <span class="hint">قف عند أقرب نهاية آية لوسط الصفحة.</span>}
+              </div></div></div>
+            </li>
+            {HIFZ_STEPS.map((x) => {
+              const on = hifzDone || !!d.draft.checks[stepKey(x.id)];
+              return (
+                <li key={x.id} class={`step ${on ? 'is-done' : ''}`}>
+                  <span class="step-n" aria-hidden="true">{num(++n)}</span>
+                  <div class="step-body"><label class="step-line tick"><span class="step-text"><strong>{x.label}</strong><span class="hint">{x.hint}</span></span>
+                    <input type="checkbox" checked={on} disabled={locked || hifzDone} onChange={() => d.toggle(stepKey(x.id))} /></label></div>
+                </li>
+              );
+            })}
+            <Wird wird="hifz" today={today} d={d} locked={locked} n={++n} />
+          </>
+        ) : <Wird wird="hifz" today={today} d={d} locked={locked} n={++n} />}
+        <Wird wird="repeat" today={today} d={d} locked={locked} n={++n} />
+        <Wird wird="rabt" today={today} d={d} locked={locked} n={++n} />
+        <Wird wird="review" today={today} d={d} locked={locked} n={++n} />
+      </ol>
+      {!locked && <p class="hint">المربعات والعدّادات مسودة على جهازك. التسجيل بزر «تم»، ونقص الربط أو المراجعة أو تكرار الأمس تفريط كامل.</p>}
     </section>
   );
 }
@@ -161,8 +205,8 @@ function FocusCard({ me }: { me: Me }) {
   const range = chosen && focusPages(chosen);
   const current = focusValue(f.next ? f.next.focus : f.current);
   return (
-    <section class="card" aria-labelledby="focus-h">
-      <h2 id="focus-h">ترتيب الحفظ</h2>
+    <details class="card focus">
+      <summary><strong>ترتيب الحفظ:</strong> {shownName(f.next ? f.next.focus : f.current)}</summary>
       <p><strong>{shownName(f.current)}</strong>{f.current && `، بقي ${f.leftPages === 0.5 ? 'نصف صفحة' : `${num(Math.ceil(f.leftPages))} صفحة`}`}</p>
       {f.next && <p>من ورد الحفظ التالي: <strong>{shownName(f.next.focus)}</strong></p>}
       {f.halfPage !== null && <p class="hint">أكمل صفحة {num(f.halfPage)} أولًا، ثم تستطيع الاختيار.</p>}
@@ -190,7 +234,7 @@ function FocusCard({ me }: { me: Me }) {
           </div>
         </Dialog>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -273,12 +317,17 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
       {today.isRepeat && v.kind === 'working' && <Note tone="plain" icon="redo"><p>هذه إعادة لورد يوم فُرّط فيه. الحفظ الذي أُنجز لا يُطلب من جديد.</p></Note>}
       {v.kind === 'closed' && <Result day={today.day} verdict={v.verdict} nextFajr={today.fajr} />}
       {v.kind === 'missed' && <Result day={today.day} verdict="missed" nextFajr={null} />}
-      {v.kind === 'closed' ? <Countdown label="ورد اليوم التالي يظهر بعد الفجر، بقي" at={today.fajr} />
-        : v.kind === 'working' && <Countdown label={grace ? 'بقي على الظهر' : 'بقي على الفجر'} at={deadline(today)} />}
+      <dl class="stats">
+        <div><dt>تفريط الشهر</dt><dd>{num(me.misses.length)}</dd></div>
+        <div><dt>الفرص الباقية</dt><dd>{num(me.chancesLeft)}</dd></div>
+        <div><dt>المحفوظ</dt><dd>{num(me.memorizedUnits / 2)}</dd></div>
+      </dl>
+      {v.kind === 'closed' && <Countdown label="ورد اليوم التالي يظهر بعد الفجر، بقي" at={today.fajr} />}
       {!d.saved && <Note tone="warn"><p>تعذّر حفظ العلامات على هذا الجهاز. قد تضيع عند إغلاق الصفحة.</p></Note>}
-      {WIRD_ORDER.map((w) => <Wird key={w} wird={w} today={today} d={d} locked={v.kind !== 'working'} />)}
-      {me.focus && <FocusCard me={me} />}
+      <PlanList today={today} d={d} locked={v.kind !== 'working'} />
+      {v.kind === 'working' && <Countdown label={grace ? 'الوقت المتبقي حتى الظهر' : 'الوقت المتبقي حتى الفجر'} at={deadline(today)} />}
       {v.kind === 'working' && <Complete today={today} remaining={v.remaining} />}
+      {me.focus && <FocusCard me={me} />}
       {v.kind === 'working' && v.waitingForComplete && (
         <a class="jump" href="#complete-h" onClick={(e) => {
           e.preventDefault();
@@ -287,7 +336,6 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
           button?.focus();
         }}><Icon name="warn" /> لم تضغط «إتمام» بعد. انتقل إلى الزر</a>
       )}
-      <p class="foot">فرص هذا الشهر الباقية: {num(me.chancesLeft)}{me.misses.length > 0 && `، التفريطات: ${num(me.misses.length)}`}. المحفوظ: {num(me.memorizedUnits / 2)} صفحة.</p>
     </div>
   );
 }
