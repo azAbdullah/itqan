@@ -1,0 +1,265 @@
+import type { Method } from '../src/domain/clock';
+import type { Day } from '../src/domain/dates';
+import { WIRDS, type WirdKind } from '../src/domain/verdict';
+import { PAGES, type Unit } from '../src/domain/wird';
+import type { AccountState, Config, LogDay, LogVerdict } from '../src/shared/api';
+import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
+import { cityById } from './cities';
+import { HttpError, json, sha256, type Deps, type Env } from './env';
+import { isRetryable, parseDay, UserState, type DayRecord } from './state';
+
+const CITY_INTERVAL = 7 * 86_400_000;
+const LOG_PAGE = 30;
+const EXPORT_PAGE = 300;
+const ATTEMPTS = 4;
+
+const READERS: AccountState[] = ['setup', 'active', 'suspended', 'awaiting_approval'];
+const EVERYONE: AccountState[] = [...READERS, 'revoked'];
+
+type Action = (state: UserState, body: Record<string, unknown>, now: number) => Promise<void> | void;
+interface Endpoint extends Route {
+  action?: Action;
+  handle?: (env: Env, auth: Authorized, url: URL, now: number) => Promise<Response>;
+}
+
+export const ENDPOINTS: Endpoint[] = [
+  { method: 'GET', path: '/api/me', states: EVERYONE },
+  { method: 'GET', path: '/api/log', states: READERS, query: ['before'], handle: log },
+  { method: 'GET', path: '/api/export', states: EVERYONE, handle: exportAll },
+  {
+    method: 'POST', path: '/api/setup', states: ['setup'], fields: ['config', 'prior'], keyed: true,
+    action: (s, b, now) => s.setup(parseConfig(b.config), parsePrior(b.prior), now),
+  },
+  {
+    method: 'POST', path: '/api/config', states: ['active'], keyed: true, fields: CONFIG_FIELDS(),
+    action: (s, b, now) => s.changeConfig(parseConfig(b), now, CITY_INTERVAL),
+  },
+  {
+    method: 'POST', path: '/api/done', states: ['active'], fields: ['day', 'wird'], keyed: true,
+    action: (s, b, now) => s.done(parseDayField(b.day), parseWird(b.wird), now),
+  },
+  {
+    method: 'POST', path: '/api/excuse', states: ['active'], fields: ['day'], keyed: true,
+    action: (s, b, now) => s.excuse(parseDayField(b.day), now),
+  },
+  {
+    method: 'POST', path: '/api/complete', states: ['active'], fields: ['day'], keyed: true,
+    action: (s, b, now) => s.complete(parseDayField(b.day), now),
+  },
+  {
+    method: 'POST', path: '/api/pledge', states: ['suspended', 'awaiting_approval'], fields: ['version'], keyed: true,
+    action: (s, b, now) => s.pledge(integer(b.version, 1, 1e9), now),
+  },
+  { method: 'DELETE', path: '/api/account', states: EVERYONE, fields: ['confirm'], keyed: true, handle: deleteAccount },
+];
+
+function CONFIG_FIELDS(): string[] {
+  return ['cityId', 'method', 'fajrAdjust', 'dhuhrAdjust', 'dailyUnits', 'direction', 'startPage'];
+}
+
+export async function handleApi(request: Request, url: URL, env: Env, deps: Deps): Promise<Response> {
+  const endpoint = ENDPOINTS.find((e) => e.path === url.pathname && e.method === request.method);
+  if (!endpoint) throw new HttpError('bad_request', ENDPOINTS.some((e) => e.path === url.pathname) ? 405 : 404);
+  const auth = await authorize(request, env, endpoint, deps.now());
+  if (endpoint.handle) return endpoint.handle(env, auth, url, deps.now());
+  return run(env, deps, endpoint, auth);
+}
+
+/** Settles, acts and writes in one guarded batch; starts over when another writer came first. */
+async function run(env: Env, deps: Deps, endpoint: Endpoint, { session, body, key }: Authorized): Promise<Response> {
+  const { user, csrf } = session;
+  const hash = endpoint.action ? await sha256(JSON.stringify([endpoint.path, body])) : '';
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    const now = deps.now();
+    const state = await UserState.load(env.DB, user.id, key);
+    if (!state) throw new HttpError('unauthenticated');
+    if (endpoint.action && state.remembered) {
+      if (state.remembered.request_hash !== hash) throw new HttpError('conflict');
+      return reply(state.remembered.response, state.remembered.status, csrf);
+    }
+    if (!user.revoked) await state.settle(now);
+    let status = 200, response: string;
+    try {
+      requireState(endpoint, state.state(user, now));
+      await endpoint.action?.(state, body, now);
+      // A catch-up opens the next day, and setup the first one, in the same batch.
+      if (endpoint.action) await state.settle(now);
+      response = JSON.stringify(state.me(user, '', now));
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+      status = e.status;
+      response = JSON.stringify({ error: e.code });
+    }
+    try {
+      if (endpoint.action) await state.commit({ key, hash, status, response, at: now });
+      else if (state.changed) await state.commit();
+      return reply(response, status, csrf);
+    } catch (e) {
+      if (!isRetryable(e)) throw e;
+    }
+  }
+  throw new HttpError('conflict');
+}
+
+/** The CSRF token belongs to the session, so it is never stored with a remembered reply. */
+function reply(response: string, status: number, csrf: string): Response {
+  return json(status === 200 ? response.replace('"csrf":""', () => `"csrf":${JSON.stringify(csrf)}`) : response, status);
+}
+
+// --- input ---
+
+function integer(value: unknown, min: number, max: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new HttpError('bad_request');
+  return value;
+}
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T {
+  if (!allowed.includes(value as T)) throw new HttpError('bad_request');
+  return value as T;
+}
+export function parseDayField(value: unknown): Day {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new HttpError('bad_request');
+  const ms = Date.parse(`${value}T00:00:00Z`);
+  if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== value) throw new HttpError('bad_request');
+  return value;
+}
+const parseWird = (value: unknown): WirdKind => oneOf(value, WIRDS);
+
+const METHODS: Method[] = ['MuslimWorldLeague', 'Egyptian', 'Karachi', 'UmmAlQura', 'Dubai', 'Qatar', 'Kuwait',
+  'MoonsightingCommittee', 'Singapore', 'Turkey', 'NorthAmerica'];
+
+function parseConfig(value: unknown): Config {
+  const c = exactFields(value, CONFIG_FIELDS());
+  if (typeof c.cityId !== 'string' || !cityById.has(c.cityId)) throw new HttpError('bad_request');
+  if (c.dailyUnits !== 1 && c.dailyUnits !== 2 && c.dailyUnits !== 4) throw new HttpError('bad_request');
+  return {
+    cityId: c.cityId, method: oneOf(c.method, METHODS),
+    fajrAdjust: integer(c.fajrAdjust, -30, 30), dhuhrAdjust: integer(c.dhuhrAdjust, -30, 30),
+    dailyUnits: c.dailyUnits, direction: oneOf(c.direction, ['from_start', 'from_end'] as const),
+    startPage: integer(c.startPage, 1, PAGES),
+  };
+}
+
+function parsePrior(value: unknown): Unit[] {
+  if (!Array.isArray(value) || value.length > 200) throw new HttpError('bad_request');
+  const units = new Set<Unit>();
+  for (const item of value) {
+    const range = exactFields(item, ['fromPage', 'toPage']);
+    const from = integer(range.fromPage, 1, PAGES), to = integer(range.toPage, from, PAGES);
+    for (let p = from; p <= to; p++) units.add(p * 2 - 1).add(p * 2);
+  }
+  return [...units];
+}
+
+// --- reading and deleting ---
+
+async function log(env: Env, { session }: Authorized, url: URL): Promise<Response> {
+  const raw = url.searchParams.getAll('before');
+  if (raw.length > 1) throw new HttpError('bad_request');
+  const before = raw.length ? parseDayField(raw[0]) : '9999-12-31';
+  const [days, cancelled] = await env.DB.batch<DayRecord>([
+    env.DB.prepare('SELECT * FROM days WHERE user_id = ? AND verdict IS NOT NULL AND day < ? ORDER BY day DESC LIMIT ?')
+      .bind(session.user.id, before, LOG_PAGE + 1),
+    env.DB.prepare(`SELECT day FROM events WHERE user_id = ? AND kind = 'miss_cancelled'`).bind(session.user.id),
+  ]);
+  const gone = new Set(cancelled!.results.map((r) => r.day));
+  const page: LogDay[] = days!.results.slice(0, LOG_PAGE).map((r) => {
+    const d = parseDay(r);
+    return {
+      day: d.day, verdict: d.verdict as LogVerdict, cancelledMiss: d.verdict === 'missed' && gone.has(d.day),
+      isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, excuseAt: d.excuseAt, completedAt: d.completedAt,
+    };
+  });
+  return json({ days: page, next: days!.results.length > LOG_PAGE ? page[page.length - 1]!.day : null });
+}
+
+/** SQLite builds the JSON, page by page, so a long history costs the Worker little CPU. */
+async function exportAll(env: Env, { session }: Authorized, _url: URL, now: number): Promise<Response> {
+  const id = session.user.id;
+  const list = (inner: string, fields: string) =>
+    `SELECT json_group_array(json_object(${fields})) AS j, count(*) AS n, max(cursor) AS c FROM (${inner})`;
+  const sections: [string, string][] = [
+    ['configs', list('SELECT *, effective_day AS cursor FROM configs WHERE user_id = ?1 AND effective_day > ?2 ORDER BY effective_day LIMIT ?3',
+      `'effectiveDay', effective_day, 'config', json(config), 'createdAt', created_at`)],
+    ['memorized', list('SELECT *, unit AS cursor FROM memorized WHERE user_id = ?1 AND unit > CAST(?2 AS INTEGER) ORDER BY unit LIMIT ?3 * 5',
+      `'unit', unit, 'onDay', on_day`)],
+    ['days', list('SELECT *, day AS cursor FROM days WHERE user_id = ?1 AND day > ?2 ORDER BY day LIMIT ?3',
+      `'day', day, 'start', start_at, 'fajr', fajr_at, 'dhuhr', dhuhr_at, 'isRepeat', is_repeat, 'assignment', json(assignment),
+       'doneAt', json(done_at), 'excuseAt', excuse_at, 'completedAt', completed_at, 'verdict', verdict, 'closedAt', closed_at`)],
+    ['events', list('SELECT *, id AS cursor FROM events WHERE user_id = ?1 AND id > CAST(?2 AS INTEGER) ORDER BY id LIMIT ?3 * 5',
+      `'at', at, 'kind', kind, 'day', day, 'data', json(data)`)],
+    ['imports', list('SELECT *, id AS cursor FROM imports WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3',
+      `'id', id, 'source', source, 'status', status, 'createdAt', created_at`)],
+    ['legacy', list(`SELECT *, rowkey AS cursor FROM (SELECT *, import_id || printf(':%09d', row_no) AS rowkey FROM legacy WHERE user_id = ?1)
+        WHERE rowkey > ?2 ORDER BY rowkey LIMIT ?3`,
+      `'importId', import_id, 'row', row_no, 'day', day, 'data', json(data)`)],
+    ['sessions', list('SELECT *, rowid AS cursor FROM sessions WHERE user_id = ?1 AND rowid > CAST(?2 AS INTEGER) ORDER BY rowid LIMIT ?3',
+      `'createdAt', created_at, 'expiresAt', expires_at`)],
+  ];
+  const head = JSON.stringify({
+    format: 1, exportedAt: now, name: session.user.name, email: session.user.email, invitedAs: session.user.inviteEmail,
+  }).slice(0, -1);
+
+  async function* parts(): AsyncGenerator<string> {
+    yield head;
+    for (const [name, sql] of sections) {
+      const size = EXPORT_PAGE;
+      let cursor: string | number = '', first = true;
+      yield `,"${name}":[`;
+      for (;;) {
+        const row: { j: string; n: number; c: string | number | null } | null =
+          await env.DB.prepare(sql).bind(id, cursor, size).first();
+        if (!row || !row.n || row.c === null) break;
+        yield (first ? '' : ',') + row.j.slice(1, -1);
+        first = false;
+        cursor = row.c;
+        if (row.n < size) break;
+      }
+      yield ']';
+    }
+    yield '}';
+  }
+  const encoder = new TextEncoder(), source = parts();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await source.next();
+        if (done) controller.close();
+        else controller.enqueue(encoder.encode(value));
+      } catch (e) {
+        // The download fails visibly instead of looking complete.
+        controller.error(e);
+      }
+    },
+  });
+  return new Response(body, {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+      'Content-Disposition': 'attachment; filename="export.json"',
+    },
+  });
+}
+
+/**
+ * The documented deletion path. The invite goes too: opening a new account, and with it a
+ * new count of misses, needs a new invite from the admin.
+ */
+async function deleteAccount(env: Env, { session, body }: Authorized): Promise<Response> {
+  const { id, email, inviteEmail } = session.user;
+  if (typeof body.confirm !== 'string' || body.confirm.trim().toLowerCase() !== email) throw new HttpError('bad_request');
+  const q = (sql: string) => env.DB.prepare(sql).bind(id);
+  await env.DB.batch([
+    q('INSERT INTO account_deletions (user_id) VALUES (?)'),
+    q('DELETE FROM legacy WHERE user_id = ?'), q('DELETE FROM imports WHERE user_id = ?'),
+    q('DELETE FROM idempotency WHERE user_id = ?'), q('DELETE FROM memorized WHERE user_id = ?'),
+    q('DELETE FROM events WHERE user_id = ?'), q('DELETE FROM days WHERE user_id = ?'),
+    q('DELETE FROM configs WHERE user_id = ?'), q('DELETE FROM sessions WHERE user_id = ?'),
+    q('DELETE FROM plan_state WHERE user_id = ?'),
+    env.DB.prepare('DELETE FROM invites WHERE email = ?').bind(inviteEmail ?? ''),
+    q('DELETE FROM users WHERE id = ?'),
+    q('DELETE FROM account_deletions WHERE user_id = ?'),
+  ]);
+  return new Response(null, {
+    status: 204,
+    headers: { 'Set-Cookie': '__Host-session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0', 'Cache-Control': 'no-store' },
+  });
+}

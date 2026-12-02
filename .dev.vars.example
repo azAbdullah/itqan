@@ -1,0 +1,9 @@
+# Copy to .dev.vars (local only). Production values are entered with: wrangler secret put
+# Must match the address in the browser exactly, including the port.
+APP_ORIGIN=http://localhost:8787
+# Google sub of the first admin. For the local dev login it is dev:admin
+ADMIN_SUB=dev:admin
+# Local login without Google; ignored unless the host is local too. NEVER set in production.
+DEV_LOGIN=allow-localhost
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=

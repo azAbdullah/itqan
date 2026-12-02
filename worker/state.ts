@@ -1,0 +1,492 @@
+import { boundsOf, hijriMonth, programDay, type Bounds, type Place } from '../src/domain/clock';
+import { addDays, type Day } from '../src/domain/dates';
+import { standing, type Standing, type StandingEvent } from '../src/domain/standing';
+import { canComplete, canExcuse, judge, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
+import { freshAssignment, memorize, repeatAssignment, PAGES, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
+import type { AccountState, Config, LogVerdict, Me, Today } from '../src/shared/api';
+import type { User } from './authorize';
+import { cityById } from './cities';
+import { HttpError } from './env';
+
+/** Days added by one request or cron run, so that a long absence cannot use up its CPU time. */
+const MAX_STEPS = 60;
+
+export interface DayRow {
+  day: Day;
+  bounds: Bounds | null;
+  isRepeat: boolean;
+  assignment: Assignment;
+  doneAt: Partial<Record<WirdKind, number>>;
+  excuseAt: number | null;
+  completedAt: number | null;
+  verdict: LogVerdict | null;
+  closedAt: number | null;
+}
+
+export interface DayRecord {
+  day: Day; start_at: number | null; fajr_at: number | null; dhuhr_at: number | null; is_repeat: number;
+  assignment: string; done_at: string; excuse_at: number | null; completed_at: number | null;
+  verdict: LogVerdict | null; closed_at: number | null;
+}
+interface PlanRecord {
+  version: number; memorized_count: number; pending_repeat: string; cycle: string | null;
+  city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
+}
+interface EventRecord { kind: string; day: Day }
+type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed' | 'suspension_started' | 'pledged';
+interface NewEvent { at: number; kind: EventKind; day: Day; data: unknown }
+export interface Remembered { request_hash: string; status: number; response: string }
+
+const months = new Map<string, string>();
+function monthOf(day: Day, shift: -1 | 0 | 1): string {
+  const key = `${day}${shift}`;
+  let month = months.get(key);
+  if (!month) {
+    if (months.size > 2000) months.clear();
+    months.set(key, month = hijriMonth(day, shift));
+  }
+  return month;
+}
+
+export function placeOf(config: Config): Place {
+  const city = cityById.get(config.cityId);
+  if (!city) throw new Error('unknown_city');
+  return {
+    latitude: city.latitude, longitude: city.longitude, timeZone: city.timeZone,
+    method: config.method, fajrAdjust: config.fajrAdjust, dhuhrAdjust: config.dhuhrAdjust,
+  };
+}
+
+/** From the starting page in the chosen direction, then whatever is left of the mushaf. */
+export function orderOf(config: Config): Unit[] {
+  const pages: number[] = [];
+  for (let i = 0; i < PAGES; i++) {
+    const offset = config.direction === 'from_start' ? i : -i;
+    pages.push((config.startPage - 1 + offset + PAGES) % PAGES + 1);
+  }
+  return pages.flatMap((p) => [p * 2 - 1, p * 2]);
+}
+
+export function parseDay(r: DayRecord): DayRow {
+  return {
+    day: r.day, isRepeat: r.is_repeat === 1, assignment: JSON.parse(r.assignment), doneAt: JSON.parse(r.done_at),
+    bounds: r.start_at === null || r.fajr_at === null || r.dhuhr_at === null ? null
+      : { start: r.start_at, fajr: r.fajr_at, dhuhr: r.dhuhr_at },
+    excuseAt: r.excuse_at, completedAt: r.completed_at, verdict: r.verdict, closedAt: r.closed_at,
+  };
+}
+
+export function isRetryable(e: unknown): boolean {
+  return e instanceof Error && /stale_version|UNIQUE constraint failed/.test(e.message);
+}
+
+/**
+ * One user's state in memory. settle() and the action methods change it; commit() writes all
+ * the changes in one batch guarded by the version that was read.
+ */
+export class UserState {
+  private dirty = false;
+  private stepsLeft = MAX_STEPS;
+  private newDays: DayRow[] = [];
+  private changedDay: DayRow | null = null;
+  private newEvents: NewEvent[] = [];
+  private newMemorized: { unit: Unit; on: Day | null }[] = [];
+  private newConfig: { effective: Day; config: Config; at: number } | null = null;
+  private memorizedMap: Map<Unit, Day | null> | null = null;
+
+  private constructor(
+    private readonly db: D1Database, private readonly userId: string, private readonly plan: PlanRecord,
+    public last: DayRow | null, private readonly configs: { effective: Day; config: Config }[],
+    private readonly events: StandingEvent[], private readonly shift: -1 | 0 | 1,
+    private readonly announcement: string | null, private readonly pledgeText: { version: number; text: string } | null,
+    public readonly remembered: Remembered | null,
+  ) {}
+
+  /** Null when the account no longer exists. */
+  static async load(db: D1Database, userId: string, key: string): Promise<UserState | null> {
+    const q = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args);
+    const rows = (await db.batch<unknown>([
+      q('SELECT * FROM plan_state WHERE user_id = ?', userId),
+      q('SELECT * FROM days WHERE user_id = ? ORDER BY day DESC LIMIT 1', userId),
+      // Every config from the one in force on the last settled day.
+      q(`SELECT effective_day, config FROM configs WHERE user_id = ?1 AND effective_day >= ifnull(
+           (SELECT max(effective_day) FROM configs WHERE user_id = ?1 AND effective_day <=
+             (SELECT max(day) FROM days WHERE user_id = ?1)), '') ORDER BY effective_day`, userId),
+      q(`SELECT kind, day FROM events WHERE user_id = ?
+           AND kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled')`, userId),
+      q('SELECT text FROM announcements WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1'),
+      q('SELECT version, text FROM pledge_texts ORDER BY version DESC LIMIT 1'),
+      q(`SELECT value FROM settings WHERE key = 'hijri_shift'`),
+      q('SELECT request_hash, status, response FROM idempotency WHERE user_id = ? AND key = ?', userId, key),
+    ])).map((r) => r.results);
+    const plan = rows[0]![0] as PlanRecord | undefined;
+    if (!plan) return null;
+    const last = rows[1]![0] as DayRecord | undefined;
+    const events = rows[3] as EventRecord[];
+    const cancelled = new Set(events.filter((e) => e.kind === 'miss_cancelled').map((e) => e.day));
+    const shift = Number((rows[6]![0] as { value: string } | undefined)?.value ?? 0);
+    return new UserState(db, userId, plan, last ? parseDay(last) : null,
+      (rows[2] as { effective_day: Day; config: string }[]).map((c) => ({ effective: c.effective_day, config: JSON.parse(c.config) })),
+      toStanding(events, cancelled),
+      shift === 1 || shift === -1 ? shift : 0,
+      (rows[4]![0] as { text: string } | undefined)?.text ?? null,
+      (rows[5]![0] as { version: number; text: string } | undefined) ?? null,
+      (rows[7]![0] as Remembered | undefined) ?? null);
+  }
+
+  // --- time and standing ---
+
+  private configOn(day: Day): Config {
+    let found = this.configs[0];
+    for (const c of this.configs) if (c.effective <= day) found = c;
+    if (!found) throw new Error('no_config');
+    return found.config;
+  }
+  private place(day: Day): Place { return placeOf(this.configOn(day)); }
+  private startOf(day: Day): number { return boundsOf(day, this.place(day)).start; }
+
+  /** The program day now, with the config in force on it. */
+  programDay(now: number): Day {
+    let day = programDay(now, placeOf(this.configs[this.configs.length - 1]!.config));
+    while (this.startOf(day) > now) day = addDays(day, -1);
+    while (this.startOf(addDays(day, 1)) <= now) day = addDays(day, 1);
+    return day;
+  }
+
+  private standingOn(day: Day): Standing {
+    return standing(this.events.filter((e) => e.day <= day), day, (d) => monthOf(d, this.shift));
+  }
+
+  state(user: User, now: number): AccountState {
+    if (user.revoked) return 'revoked';
+    if (!this.configs.length) return 'setup';
+    const since = this.currentStanding(now).suspendedSince;
+    if (since === null) return 'active';
+    return this.plan.pledge_for === since ? 'awaiting_approval' : 'suspended';
+  }
+
+  private currentStanding(now: number): Standing {
+    if (!this.configs.length) return standing([], '2000-01-01', () => '');
+    const today = this.programDay(now);
+    return this.standingOn(this.last && this.last.day > today ? this.last.day : today);
+  }
+
+  // --- settling ---
+
+  /** Closes every expired day and opens the current one. Requests and the cron share it. */
+  async settle(now: number): Promise<void> {
+    if (!this.configs.length) return;
+    let today: Day | null = null;
+    while (this.stepsLeft > 0) {
+      const last = this.last;
+      if (last && last.verdict === null) {
+        if (this.standingOn(last.day).suspendedSince !== null) {
+          // Suspended by the admin while open: no verdict, the same wird waits.
+          this.close(last, 'suspended', now);
+        } else if (this.verdictOf(last, now) === 'missed') {
+          this.close(last, 'missed', now);
+          this.events.push({ type: 'missed', day: last.day });
+          this.record(now, 'missed', last.day);
+          if (this.standingOn(last.day).suspendedSince === last.day) this.record(now, 'suspension_started', last.day);
+        } else return;
+        continue;
+      }
+      today ??= this.programDay(now);
+      const next: Day = last ? addDays(last.day, 1) : today;
+      if (next > today) return;
+      if (last && this.standingOn(next).suspendedSince !== null) {
+        // The current day stays unrecorded: it opens if the account is reopened during it.
+        if (next === today) return;
+        this.append(await this.suspendedDay(last, next, now));
+      } else {
+        this.append(await this.openDay(last, next));
+      }
+      this.stepsLeft--;
+    }
+  }
+
+  /** Progress as the domain sees it. */
+  private progress(row: DayRow): Progress {
+    const p: Progress = { doneAt: row.doneAt };
+    if (row.excuseAt !== null) p.excuseAt = row.excuseAt;
+    if (row.completedAt !== null) p.completedAt = row.completedAt;
+    return p;
+  }
+  private verdictOf(row: DayRow, now: number): Verdict {
+    return judge(row.assignment, this.progress(row), row.bounds!, now);
+  }
+
+  private async openDay(last: DayRow | null, day: Day): Promise<DayRow> {
+    const isRepeat = last !== null && this.leavesWird(last);
+    let assignment: Assignment;
+    if (last && isRepeat) {
+      assignment = await this.waiting(last);
+    } else {
+      const config = this.configOn(day);
+      const fresh = freshAssignment({
+        order: orderOf(config), dailyUnits: config.dailyUnits, memorized: await this.allMemorized(),
+        pendingRepeat: this.pending(), cycle: this.plan.cycle === null ? null : JSON.parse(this.plan.cycle) as Cycle,
+      } satisfies Plan, day);
+      assignment = fresh.assignment;
+      this.plan.pending_repeat = JSON.stringify([...fresh.plan.pendingRepeat]);
+      this.plan.cycle = JSON.stringify(fresh.plan.cycle);
+    }
+    return {
+      day, bounds: boundsOf(day, this.place(day)), isRepeat, assignment,
+      doneAt: {}, excuseAt: null, completedAt: null, verdict: null, closedAt: null,
+    };
+  }
+
+  private async waiting(last: DayRow): Promise<Assignment> {
+    const memorized = await this.memorizedAmong(last.assignment.hifz);
+    return repeatAssignment(last.assignment, memorized);
+  }
+
+  /** A missed day repeats, and so does one that the admin stopped while it was open. */
+  private leavesWird(last: DayRow): boolean {
+    return last.verdict === 'missed' || (last.verdict === 'suspended' && (last.bounds !== null || last.isRepeat));
+  }
+
+  private async suspendedDay(last: DayRow, day: Day, now: number): Promise<DayRow> {
+    const isRepeat = this.leavesWird(last);
+    return {
+      day, bounds: null, isRepeat, assignment: isRepeat ? await this.waiting(last) : { repeat: [], rabt: [], review: [], hifz: [] },
+      doneAt: {}, excuseAt: null, completedAt: null, verdict: 'suspended', closedAt: now,
+    };
+  }
+
+  private append(row: DayRow): void {
+    this.newDays.push(row);
+    this.last = row;
+    this.dirty = true;
+  }
+  private touch(row: DayRow): void {
+    if (!this.newDays.includes(row)) this.changedDay = row;
+    this.dirty = true;
+  }
+  private close(row: DayRow, verdict: LogVerdict, now: number): void {
+    row.verdict = verdict;
+    row.closedAt = now;
+    this.touch(row);
+  }
+  private record(at: number, kind: EventKind, day: Day, data: unknown = {}): void {
+    this.newEvents.push({ at, kind, day, data });
+    this.dirty = true;
+  }
+
+  // --- plan ---
+
+  private pending(): Set<Unit> { return new Set(JSON.parse(this.plan.pending_repeat) as Unit[]); }
+
+  private async allMemorized(): Promise<Map<Unit, Day | null>> {
+    if (!this.memorizedMap) {
+      const { results } = await this.db.prepare('SELECT unit, on_day FROM memorized WHERE user_id = ?')
+        .bind(this.userId).all<{ unit: Unit; on_day: Day | null }>();
+      this.memorizedMap = new Map(results.map((r) => [r.unit, r.on_day]));
+      for (const m of this.newMemorized) this.memorizedMap.set(m.unit, m.on);
+    }
+    return this.memorizedMap;
+  }
+
+  private async memorizedAmong(units: Unit[]): Promise<Map<Unit, Day | null>> {
+    if (this.memorizedMap || !units.length) return this.memorizedMap ?? new Map();
+    const { results } = await this.db.prepare(
+      'SELECT unit, on_day FROM memorized WHERE user_id = ? AND unit IN (SELECT value FROM json_each(?))')
+      .bind(this.userId, JSON.stringify(units)).all<{ unit: Unit; on_day: Day | null }>();
+    const found = new Map(results.map((r) => [r.unit, r.on_day]));
+    for (const m of this.newMemorized) found.set(m.unit, m.on);
+    return found;
+  }
+
+  // --- actions; each validates before changing anything ---
+
+  setup(config: Config, prior: Unit[], now: number): void {
+    const day = programDay(now, placeOf(config));
+    this.newConfig = { effective: day, config, at: now };
+    this.configs.push({ effective: day, config });
+    this.newMemorized = prior.map((unit) => ({ unit, on: null }));
+    this.memorizedMap = new Map(prior.map((unit) => [unit, null]));
+    this.plan.memorized_count = prior.length;
+    this.record(now, 'setup', day, { config, prior: prior.length });
+  }
+
+  changeConfig(config: Config, now: number, cityInterval: number): void {
+    const latest = this.configs[this.configs.length - 1]!.config;
+    if (config.cityId !== latest.cityId) {
+      if (this.plan.city_changed_at !== null && now - this.plan.city_changed_at < cityInterval) throw new HttpError('conflict');
+      this.plan.city_changed_at = now;
+    }
+    const today = this.programDay(now);
+    const effective = addDays(this.last && this.last.day > today ? this.last.day : today, 1);
+    this.newConfig = { effective, config, at: now };
+    const pending = this.configs.find((c) => c.effective === effective);
+    if (pending) pending.config = config;
+    else this.configs.push({ effective, config });
+    this.record(now, 'config', effective, { config });
+  }
+
+  private openRow(day: Day): DayRow {
+    if (!this.last || this.last.day !== day || this.last.verdict !== null) throw new HttpError('closed');
+    return this.last;
+  }
+
+  async done(day: Day, wird: WirdKind, now: number): Promise<void> {
+    const row = this.openRow(day);
+    if (!row.assignment[wird].length) throw new HttpError('bad_request');
+    if (row.doneAt[wird] !== undefined) return;
+    row.doneAt = { ...row.doneAt, [wird]: now };
+    this.touch(row);
+    const on = this.programDay(now);
+    this.record(now, 'done', day, { wird });
+    if (wird !== 'hifz') return;
+    const known = await this.memorizedAmong(row.assignment.hifz);
+    const units = row.assignment.hifz.filter((u) => !known.has(u));
+    const after = memorize({
+      order: [], dailyUnits: 0, memorized: known, pendingRepeat: this.pending(), cycle: null,
+    }, units, on);
+    this.plan.pending_repeat = JSON.stringify([...after.pendingRepeat]);
+    this.plan.memorized_count += units.length;
+    for (const unit of units) {
+      this.newMemorized.push({ unit, on });
+      this.memorizedMap?.set(unit, on);
+    }
+  }
+
+  excuse(day: Day, now: number): void {
+    const row = this.openRow(day);
+    if (row.excuseAt !== null) return;
+    if (!canExcuse(row.assignment, this.progress(row), row.bounds!, now)) throw new HttpError('excuse_not_allowed');
+    row.excuseAt = now;
+    this.touch(row);
+    this.record(now, 'excused', day);
+  }
+
+  complete(day: Day, now: number): void {
+    const row = this.openRow(day);
+    if (!canComplete(row.assignment, this.progress(row), row.bounds!, now)) throw new HttpError('not_complete');
+    row.completedAt = now;
+    const verdict = this.verdictOf(row, now);
+    if (verdict !== 'done' && verdict !== 'caught_up' && verdict !== 'excused') throw new Error('bad_verdict');
+    this.close(row, verdict, now);
+    this.record(now, 'completed', day, { verdict });
+  }
+
+  pledge(version: number, now: number): void {
+    if (version !== this.pledgeText?.version) throw new HttpError('conflict');
+    const since = this.currentStanding(now).suspendedSince;
+    if (since === null || this.plan.pledge_for === since) return;
+    this.plan.pledge_for = since;
+    this.record(now, 'pledged', this.programDay(now), { version, since });
+  }
+
+  // --- reading ---
+
+  private today(now: number): Today | null {
+    const row = this.last;
+    if (!row || !row.bounds) return null;
+    // Still behind after a long absence: the next request continues settling.
+    if (row.verdict !== null && addDays(row.day, 1) <= this.programDay(now)) return null;
+    const verdict = row.verdict === null || row.verdict === 'suspended' ? this.verdictOf(row, now) : row.verdict;
+    const open = row.verdict === null;
+    const p = this.progress(row);
+    return {
+      day: row.day, verdict, isGrace: verdict === 'grace', isRepeat: row.isRepeat,
+      fajr: row.bounds.fajr, dhuhr: row.bounds.dhuhr, ...row.assignment,
+      doneAt: row.doneAt, excuseAt: row.excuseAt,
+      canExcuse: open && canExcuse(row.assignment, p, row.bounds, now),
+      canComplete: open && canComplete(row.assignment, p, row.bounds, now),
+    };
+  }
+
+  me(user: User, csrf: string, now: number): Me {
+    const state = this.state(user, now), s = this.currentStanding(now);
+    const stopped = state === 'suspended' || state === 'awaiting_approval';
+    return {
+      serverNow: now, csrf, name: user.name, email: user.email, isAdmin: user.isAdmin, state,
+      config: this.configs[this.configs.length - 1]?.config ?? null,
+      today: state === 'active' ? this.today(now) : null,
+      misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,
+      pledge: stopped ? this.pledgeText : null,
+      announcement: this.announcement, memorizedUnits: this.plan.memorized_count,
+    };
+  }
+
+  // --- writing ---
+
+  get changed(): boolean { return this.dirty; }
+
+  /** When the cron next has work: the open day's dhuhr, or the moment the next day begins. */
+  private nextDue(): number | null {
+    if (!this.configs.length || !this.last) return null;
+    if (this.last.verdict === null) return this.last.bounds!.dhuhr;
+    const next = addDays(this.last.day, 1);
+    // A suspended day is written once it is over.
+    return this.startOf(this.standingOn(next).suspendedSince === null ? next : addDays(next, 1));
+  }
+
+  /** Throws an error that isRetryable() accepts when another writer came first. */
+  async commit(remember?: { key: string; hash: string; status: number; response: string; at: number }): Promise<void> {
+    const q = (sql: string, ...args: unknown[]) => this.db.prepare(sql).bind(...args);
+    const id = this.userId;
+    const batch = [q('INSERT INTO version_guard (user_id, expected) VALUES (?, ?)', id, this.plan.version)];
+    if (this.dirty) {
+      batch.push(q(`UPDATE plan_state SET version = version + 1, memorized_count = ?, pending_repeat = ?, cycle = ?,
+          city_changed_at = ?, pledge_for = ?, next_due = ? WHERE user_id = ?`,
+        this.plan.memorized_count, this.plan.pending_repeat, this.plan.cycle,
+        this.plan.city_changed_at, this.plan.pledge_for, this.nextDue(), id));
+    }
+    const row = this.changedDay;
+    if (row) {
+      batch.push(q(`UPDATE days SET done_at = ?, excuse_at = ?, completed_at = ?, verdict = ?, closed_at = ?
+          WHERE user_id = ? AND day = ?`,
+        JSON.stringify(row.doneAt), row.excuseAt, row.completedAt, row.verdict, row.closedAt, id, row.day));
+    }
+    // One statement per table, however many rows: D1 limits the queries of one invocation.
+    if (this.newDays.length) {
+      batch.push(q(`INSERT INTO days (user_id, day, start_at, fajr_at, dhuhr_at, is_repeat, assignment, done_at,
+            excuse_at, completed_at, verdict, closed_at)
+          SELECT ?, json_extract(value, '$.day'), json_extract(value, '$.bounds.start'), json_extract(value, '$.bounds.fajr'),
+            json_extract(value, '$.bounds.dhuhr'), json_extract(value, '$.isRepeat'), json_extract(value, '$.assignment'),
+            json_extract(value, '$.doneAt'), json_extract(value, '$.excuseAt'), json_extract(value, '$.completedAt'),
+            json_extract(value, '$.verdict'), json_extract(value, '$.closedAt') FROM json_each(?)`,
+        id, JSON.stringify(this.newDays)));
+    }
+    if (this.newEvents.length) {
+      batch.push(q(`INSERT INTO events (user_id, at, kind, day, data)
+          SELECT ?, json_extract(value, '$.at'), json_extract(value, '$.kind'), json_extract(value, '$.day'),
+            json_extract(value, '$.data') FROM json_each(?) ORDER BY key`,
+        id, JSON.stringify(this.newEvents)));
+    }
+    if (this.newMemorized.length) {
+      batch.push(q(`INSERT INTO memorized (user_id, unit, on_day)
+          SELECT ?, json_extract(value, '$.unit'), json_extract(value, '$.on') FROM json_each(?)`,
+        id, JSON.stringify(this.newMemorized)));
+    }
+    if (this.newConfig) {
+      batch.push(q(`INSERT INTO configs (user_id, effective_day, config, created_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT (user_id, effective_day) DO UPDATE SET config = excluded.config, created_at = excluded.created_at`,
+        id, this.newConfig.effective, JSON.stringify(this.newConfig.config), this.newConfig.at));
+    }
+    if (remember) {
+      batch.push(q(`INSERT INTO idempotency (user_id, key, request_hash, status, response, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)`,
+        id, remember.key, remember.hash, remember.status, remember.response, remember.at));
+    }
+    await this.db.batch(batch);
+  }
+
+  /** For a cron run that found nothing to do, so it does not return at once. */
+  async postpone(): Promise<void> {
+    await this.db.prepare('UPDATE plan_state SET next_due = ? WHERE user_id = ? AND version = ?')
+      .bind(this.nextDue(), this.userId, this.plan.version).run();
+  }
+}
+
+function toStanding(events: EventRecord[], cancelled: Set<Day>): StandingEvent[] {
+  const out: StandingEvent[] = [];
+  for (const e of events) {
+    if (e.kind === 'missed' && !cancelled.has(e.day)) out.push({ type: 'missed', day: e.day });
+    else if (e.kind === 'reopened' || e.kind === 'suspended') out.push({ type: e.kind, day: e.day });
+  }
+  return out;
+}

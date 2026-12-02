@@ -1,0 +1,604 @@
+import { describe, expect, it } from 'vitest';
+import { boundsOf, hijriMonth } from '../src/domain/clock';
+import { addDays } from '../src/domain/dates';
+import type { Config } from '../src/shared/api';
+import { UserState, orderOf, placeOf } from './state';
+import { CONFIG, HOUR, World, type Client } from './testing/harness';
+
+const D = '2026-12-02', place = placeOf(CONFIG as Config);
+const bounds = (day: string) => boundsOf(day, place);
+const after = (n: number) => addDays(D, n);
+
+async function started(prior: object[] = [{ fromPage: 100, toPage: 120 }], config: object = CONFIG) {
+  const w = new World(), u = await w.user('a');
+  const me = await u.setup(config, prior);
+  return { w, u, me };
+}
+const verdicts = (w: World) => Object.fromEntries(
+  w.sql('SELECT day, verdict FROM days ORDER BY day').map((r) => [r.day, r.verdict]));
+/** Does today's wird and presses complete before fajr. */
+async function goodDay(w: World, u: Client) {
+  const r = await u.finish();
+  expect(r.status).toBe(200);
+  return r;
+}
+
+describe('setup and opening', () => {
+  it('starts in setup, then opens the current day with fixed lists', async () => {
+    const w = new World(), u = await w.user('a');
+    expect(await u.me()).toMatchObject({ state: 'setup', config: null, today: null, misses: [], chancesLeft: 4 });
+    const me = await u.setup(CONFIG, [{ fromPage: 100, toPage: 120 }, { fromPage: 110, toPage: 121 }]);
+    expect(me).toMatchObject({ state: 'active', memorizedUnits: 44, config: CONFIG });
+    expect(me.today).toMatchObject({ day: D, verdict: 'open', isGrace: false, repeat: [], rabt: [], hifz: [1, 2], canComplete: false });
+    expect(me.today!.review.map((r) => r.unit)).toEqual([199, 200, 201, 202, 203, 204, 205, 206]);
+    expect(me.today).toMatchObject({ fajr: bounds(D).fajr, dhuhr: bounds(D).dhuhr });
+    expect((await u.post('/api/setup', { config: CONFIG, prior: [] })).body).toEqual({ error: 'conflict' });
+  });
+
+  it('refuses daily actions before setup', async () => {
+    const w = new World(), u = await w.user('a');
+    for (const [path, body] of [['done', { day: D, wird: 'hifz' }], ['excuse', { day: D }], ['complete', { day: D }], ['config', CONFIG], ['pledge', { version: 1 }]] as const) {
+      expect((await u.post(`/api/${path}`, body)).status).toBe(400);
+    }
+  });
+
+  it('memorization order covers the mushaf once in both directions', () => {
+    const up = orderOf({ ...CONFIG, startPage: 603 } as Config), down = orderOf({ ...CONFIG, startPage: 2, direction: 'from_end' } as Config);
+    expect(up.slice(0, 6)).toEqual([1205, 1206, 1207, 1208, 1, 2]);
+    expect(down.slice(0, 6)).toEqual([3, 4, 1, 2, 1207, 1208]);
+    for (const o of [up, down]) expect(new Set(o).size).toBe(1208);
+  });
+});
+
+describe('day rule', () => {
+  it.each([
+    ['before fajr', bounds(D).fajr - 1, 'done'],
+    ['at fajr', bounds(D).fajr, 'caught_up'],
+    ['just before dhuhr', bounds(D).dhuhr - 1, 'caught_up'],
+  ])('complete %s decides the verdict', async (_n, at, verdict) => {
+    const { w, u } = await started();
+    await u.doAll();
+    w.now = at;
+    const r = await u.post('/api/complete', { day: D });
+    expect(r.status).toBe(200);
+    expect(verdicts(w)[D]).toBe(verdict);
+  });
+
+  it.each([['at dhuhr', bounds(D).dhuhr], ['after dhuhr', bounds(D).dhuhr + 1]])('complete %s is too late even if all is done', async (_n, at) => {
+    const { w, u } = await started();
+    await u.doAll();
+    w.now = at;
+    expect((await u.post('/api/complete', { day: D })).body).toEqual({ error: 'closed' });
+    const me = await u.me();
+    expect(me.misses).toEqual([D]);
+    expect(me.chancesLeft).toBe(3);
+    expect(me.today).toMatchObject({ day: after(1), isRepeat: true });
+  });
+
+  it('a finished but unpressed day is not complete until complete is pressed', async () => {
+    const { w, u } = await started();
+    await u.doAll();
+    expect((await u.me()).today).toMatchObject({ verdict: 'open', canComplete: true });
+    w.now = bounds(D).fajr;
+    expect((await u.me()).today).toMatchObject({ day: D, verdict: 'grace', isGrace: true });
+  });
+
+  it('grace hides the new day until complete, which opens it in the same reply', async () => {
+    const { w, u } = await started();
+    w.now = bounds(D).fajr + HOUR;
+    expect((await u.me()).today).toMatchObject({ day: D, isGrace: true });
+    expect((await u.post('/api/done', { day: after(1), wird: 'hifz' })).body).toEqual({ error: 'closed' });
+    const r = await u.finish();
+    expect(r.body.today).toMatchObject({ day: after(1), verdict: 'open', dhuhr: bounds(after(1)).dhuhr, hifz: [3, 4] });
+    // Memorized this morning, i.e. on D+1: its repeat waits for D+2.
+    expect(r.body.today.repeat).toEqual([]);
+    expect(w.sql('SELECT unit, on_day FROM memorized WHERE unit < 3')).toEqual([{ unit: 1, on_day: after(1) }, { unit: 2, on_day: after(1) }]);
+    expect(verdicts(w)[D]).toBe('caught_up');
+  });
+
+  it('a completed day shows until the next fajr, then yesterday is repeated', async () => {
+    const { w, u } = await started();
+    const r = await goodDay(w, u);
+    expect(r.body.today).toMatchObject({ day: D, verdict: 'done', canComplete: false, canExcuse: false });
+    w.now = bounds(D).fajr - 1;
+    expect((await u.me()).today!.day).toBe(D);
+    w.now = bounds(D).fajr;
+    expect((await u.me()).today).toMatchObject({ day: after(1), repeat: [1, 2], rabt: [], hifz: [3, 4] });
+  });
+
+  it('refuses complete while something is missing, without closing the day', async () => {
+    const { w, u } = await started();
+    await u.post('/api/done', { day: D, wird: 'review' });
+    expect((await u.post('/api/complete', { day: D })).body).toEqual({ error: 'not_complete' });
+    expect(verdicts(w)[D]).toBeNull();
+  });
+
+  it('an excuse covers hifz only, after the others, and does not close the day', async () => {
+    const { w, u } = await started();
+    expect((await u.post('/api/excuse', { day: D })).body).toEqual({ error: 'excuse_not_allowed' });
+    await u.doAll(false);
+    const r = await u.post('/api/excuse', { day: D });
+    expect(r.body.today).toMatchObject({ day: D, verdict: 'open', canComplete: true, canExcuse: false, excuseAt: w.now });
+    expect((await u.post('/api/excuse', { day: D })).status).toBe(200); // pressed twice: one mark
+    expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'excused'`)[0].n).toBe(1);
+    w.now = bounds(D).dhuhr - 1;
+    const c = await u.post('/api/complete', { day: D });
+    expect(verdicts(w)[D]).toBe('excused');
+    expect(c.body.today).toMatchObject({ day: after(1), hifz: [1, 2], isRepeat: false });
+  });
+
+  it('an excuse without pressing complete is still a miss', async () => {
+    const { w, u } = await started();
+    await u.doAll(false);
+    await u.post('/api/excuse', { day: D });
+    w.now = bounds(D).dhuhr;
+    await u.me();
+    expect(verdicts(w)[D]).toBe('missed');
+  });
+
+  it('a miss repeats everything except hifz really memorized, then resumes', async () => {
+    const { w, u } = await started();
+    await goodDay(w, u);
+    w.now = bounds(D).fajr + HOUR;
+    const first = (await u.me()).today!;
+    await u.post('/api/done', { day: after(1), wird: 'hifz' });
+    await u.post('/api/done', { day: after(1), wird: 'repeat' });
+    w.now = bounds(after(1)).dhuhr;
+    const again = (await u.me()).today!;
+    expect(again).toMatchObject({ day: after(2), isRepeat: true, repeat: first.repeat, rabt: first.rabt, review: first.review, hifz: [], doneAt: {} });
+    expect((await u.me()).memorizedUnits).toBe(46);
+    await goodDay(w, u);
+    w.now = bounds(after(2)).fajr;
+    // The repeat of 3 and 4 comes only now, and the review cycle did not skip a part.
+    expect((await u.me()).today).toMatchObject({ day: after(3), isRepeat: false, repeat: [3, 4], rabt: [1, 2], hifz: [5, 6] });
+  });
+
+  it('marking done twice keeps the first time and memorizes once', async () => {
+    const { w, u } = await started();
+    const at = w.now;
+    await u.post('/api/done', { day: D, wird: 'hifz' });
+    w.now += HOUR;
+    const r = await u.post('/api/done', { day: D, wird: 'hifz' });
+    expect(r.body.today.doneAt.hifz).toBe(at);
+    expect(r.body.memorizedUnits).toBe(44);
+    expect(w.sql(`SELECT pending_repeat FROM plan_state`)[0].pending_repeat).toBe('[1,2]');
+  });
+
+  it('refuses a wird that the day does not have', async () => {
+    const { u } = await started();
+    expect((await u.post('/api/done', { day: D, wird: 'rabt' })).body).toEqual({ error: 'bad_request' });
+  });
+
+  it('works across a daylight saving change', async () => {
+    // Cairo moves its clocks on the last Friday of April.
+    const w = new World('2027-04-28T12:00:00Z'), u = await w.user('a');
+    await u.setup(CONFIG, []);
+    for (let i = 0; i < 5; i++) {
+      const me = await u.me();
+      expect(me.today!.day).toBe(addDays('2027-04-28', i));
+      await goodDay(w, u);
+      w.now = me.today!.fajr;
+    }
+    expect((await u.me()).misses).toEqual([]);
+  });
+});
+
+describe('absence and suspension', () => {
+  it('four absent days are four misses', async () => {
+    const { w, u } = await started();
+    w.now = bounds(after(3)).dhuhr;
+    const me = await u.me();
+    expect(me).toMatchObject({ state: 'active', chancesLeft: 0, misses: [D, after(1), after(2), after(3)] });
+    expect(me.today).toMatchObject({ day: after(4), isRepeat: true, hifz: [1, 2] });
+  });
+
+  it('six absent days: the fifth miss suspends and the sixth day is suspended', async () => {
+    const { w, u } = await started();
+    w.now = bounds(after(5)).dhuhr;
+    const me = await u.me();
+    expect(me).toMatchObject({ state: 'suspended', suspendedSince: after(4), chancesLeft: 0, today: null });
+    expect(me.pledge!.version).toBe(1);
+    expect(verdicts(w)).toEqual({
+      [D]: 'missed', [after(1)]: 'missed', [after(2)]: 'missed', [after(3)]: 'missed', [after(4)]: 'missed', [after(5)]: 'suspended',
+    });
+    expect(w.sql(`SELECT day FROM events WHERE kind = 'suspension_started'`)).toEqual([{ day: after(4) }]);
+    const rows = w.sql('SELECT assignment FROM days');
+    expect(new Set(rows.map((r) => r.assignment)).size).toBe(1); // the same wird waits
+  });
+
+  it('settling is the same by request or by cron, day by day or all at once', async () => {
+    const runs = [];
+    for (const how of ['request', 'cron', 'daily']) {
+      const { w, u } = await started();
+      if (how === 'daily') for (let i = 0; i < 9; i++) { w.now = bounds(after(i)).dhuhr + i * HOUR; await (i % 2 ? w.cron() : u.me()); }
+      w.now = bounds(after(9)).dhuhr;
+      if (how === 'cron') await w.cron(); else await u.me();
+      runs.push(w.sql('SELECT day, verdict, is_repeat, assignment, start_at FROM days ORDER BY day'));
+    }
+    expect(runs[0]).toHaveLength(10);
+    expect(runs[1]).toEqual(runs[0]);
+    expect(runs[2]).toEqual(runs[0]);
+  });
+
+  it('the count starts again in a new Hijri month, but a suspension does not lift', async () => {
+    const { w, u } = await started();
+    const first = [...Array(12)].map((_, i) => i).find((i) => hijriMonth(after(i)) !== hijriMonth(D))!;
+    for (let i = 0; i < first - 3; i++) { await goodDay(w, u); w.now = bounds(after(i)).fajr + 1; }
+    w.now = bounds(after(first + 3)).dhuhr; // three misses before the month began and four after
+    expect(await u.me()).toMatchObject({ state: 'active', chancesLeft: 0, misses: [0, 1, 2, 3].map((i) => after(first + i)) });
+    expect(w.sql(`SELECT count(*) AS n FROM days WHERE verdict = 'missed'`)[0].n).toBe(7);
+    w.now = bounds(after(first + 4)).dhuhr;
+    expect(await u.me()).toMatchObject({ state: 'suspended', suspendedSince: after(first + 4) });
+
+    const other = await started();
+    other.w.now = bounds(after(45)).dhuhr;
+    expect(await (await other.w.login('a')).me()).toMatchObject({ state: 'suspended', suspendedSince: after(4) });
+  });
+
+  it('a suspended user can read, export, pledge and delete, and nothing else', async () => {
+    const { w, u } = await started();
+    w.now = bounds(after(5)).dhuhr;
+    const day = after(6);
+    for (const [path, body] of [['done', { day, wird: 'hifz' }], ['excuse', { day }], ['complete', { day }], ['config', CONFIG], ['setup', { config: CONFIG, prior: [] }]] as const) {
+      expect([path, (await u.post(`/api/${path}`, body)).body]).toEqual([path, { error: 'suspended' }]);
+    }
+    for (const path of ['/api/me', '/api/log', '/api/export']) expect((await u.get(path)).status).toBe(200);
+    expect((await u.post('/api/pledge', { version: 2 })).body).toEqual({ error: 'conflict' });
+    expect((await u.post('/api/pledge', { version: 1 })).body.state).toBe('awaiting_approval');
+    expect((await u.post('/api/pledge', { version: 1 })).body.state).toBe('awaiting_approval');
+    expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'pledged'`)[0].n).toBe(1);
+    // Waiting opens nothing, however long.
+    w.now = bounds(after(8)).dhuhr;
+    expect(await u.me()).toMatchObject({ state: 'awaiting_approval', today: null });
+    expect((await u.post('/api/complete', { day })).body).toEqual({ error: 'suspended' });
+  });
+
+  it('after approval the waiting wird opens, with two chances', async () => {
+    const { w, u, me: first } = await started();
+    w.now = bounds(after(5)).dhuhr;
+    await u.post('/api/pledge', { version: 1 });
+    const today = after(6);
+    w.adminEvent(u.id, 'reopened', today);
+    const me = await u.me();
+    expect(me).toMatchObject({ state: 'active', chancesLeft: 2, misses: [], pledge: null });
+    expect(me.today).toMatchObject({ day: today, isRepeat: true, review: first.today!.review, hifz: [1, 2] });
+  });
+
+  it('third miss after a pledge in the same month suspends, and the old pledge does not count', async () => {
+    const w = new World('2026-12-11T12:00:00Z'), u = await w.user('a');
+    const d = '2026-12-11';
+    await u.setup(CONFIG, []);
+    w.now = bounds(addDays(d, 4)).dhuhr;
+    expect((await u.me()).suspendedSince).toBe(addDays(d, 4));
+    await u.post('/api/pledge', { version: 1 });
+    w.adminEvent(u.id, 'reopened', addDays(d, 5));
+    w.now = bounds(addDays(d, 6)).dhuhr;
+    expect(await u.me()).toMatchObject({ state: 'active', chancesLeft: 0, misses: [addDays(d, 5), addDays(d, 6)] });
+    w.now = bounds(addDays(d, 7)).dhuhr;
+    expect(await u.me()).toMatchObject({ state: 'suspended', suspendedSince: addDays(d, 7) });
+  });
+
+  it('days suspended before a late approval are all logged, and the approval day opens', async () => {
+    const { w, u } = await started();
+    w.now = bounds(after(4)).dhuhr;
+    await u.me();
+    w.now = bounds(after(8)).start + HOUR;
+    w.adminEvent(u.id, 'reopened', after(8));
+    const me = await u.me();
+    expect(me.today).toMatchObject({ day: after(8), isRepeat: true });
+    expect(verdicts(w)).toMatchObject({ [after(5)]: 'suspended', [after(6)]: 'suspended', [after(7)]: 'suspended', [after(8)]: null });
+  });
+
+  it('an admin suspension closes the open day as suspended, without a miss, and its wird waits', async () => {
+    const { w, u, me } = await started();
+    await u.post('/api/done', { day: D, wird: 'review' });
+    w.adminEvent(u.id, 'suspended', D);
+    expect(await u.me()).toMatchObject({ state: 'suspended', misses: [], today: null });
+    expect(verdicts(w)[D]).toBe('suspended');
+    w.now = bounds(after(2)).start + HOUR;
+    w.adminEvent(u.id, 'reopened', after(2));
+    expect((await u.me()).today).toMatchObject({ day: after(2), isRepeat: true, review: me.today!.review, doneAt: {} });
+  });
+
+  it('a suspension that begins between days does not lose the fresh wird', async () => {
+    const { w, u } = await started();
+    await goodDay(w, u);
+    w.adminEvent(u.id, 'suspended', after(1));
+    w.now = bounds(after(3)).start + HOUR;
+    w.adminEvent(u.id, 'reopened', after(3));
+    expect((await u.me()).today).toMatchObject({ day: after(3), isRepeat: false, repeat: [1, 2], hifz: [3, 4] });
+  });
+
+  it('a cancelled miss is not counted and stays in the log', async () => {
+    const { w, u } = await started();
+    w.now = bounds(after(4)).dhuhr;
+    expect((await u.me()).state).toBe('suspended');
+    w.adminEvent(u.id, 'miss_cancelled', after(1));
+    const me = await u.me();
+    expect(me).toMatchObject({ state: 'active', chancesLeft: 0 });
+    const log = (await u.get('/api/log')).body;
+    expect(log.days.find((x: any) => x.day === after(1))).toMatchObject({ verdict: 'missed', cancelledMiss: true });
+  });
+
+  it('a very long absence is settled in bounded pieces', async () => {
+    const { w } = await started();
+    w.now = bounds(after(200)).start + HOUR;
+    const u = await w.login('a');
+    const counts: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      expect((await u.me()).state).toBe('suspended');
+      counts.push(w.sql('SELECT count(*) AS n FROM days')[0].n);
+    }
+    expect(counts).toEqual([121, 181, 200, 200, 200]); // the login's own /api/me settled the first 61
+  });
+});
+
+describe('config', () => {
+  it('takes effect from a later program day only, and open bounds do not move', async () => {
+    const { w, u, me } = await started();
+    const r = await u.post('/api/config', { ...CONFIG, cityId: 'rabat', method: 'MuslimWorldLeague', dailyUnits: 4 });
+    expect(r.body.today).toMatchObject({ fajr: me.today!.fajr, dhuhr: me.today!.dhuhr, hifz: [1, 2] });
+    expect(r.body.config.cityId).toBe('rabat');
+    w.now = bounds(D).dhuhr; // Cairo's dhuhr still decides D
+    const next = (await u.me());
+    expect(next.misses).toEqual([D]);
+    const rabat = placeOf({ ...CONFIG, cityId: 'rabat', method: 'MuslimWorldLeague' } as Config);
+    expect(next.today).toMatchObject({ day: after(1), dhuhr: boundsOf(after(1), rabat).dhuhr });
+  });
+
+  it('during grace the change waits for the day after the hidden one', async () => {
+    const { w, u } = await started();
+    w.now = bounds(D).fajr + 1;
+    await u.post('/api/config', { ...CONFIG, dailyUnits: 4 });
+    expect(w.sql('SELECT effective_day FROM configs ORDER BY 1').map((r) => r.effective_day)).toEqual([D, after(2)]);
+    const r = await u.finish();
+    expect(r.body.today.hifz).toHaveLength(2);
+  });
+
+  it('allows one city change in seven days, and other changes any day', async () => {
+    const { w, u } = await started();
+    expect((await u.post('/api/config', { ...CONFIG, cityId: 'tanta' })).status).toBe(200);
+    expect((await u.post('/api/config', { ...CONFIG, cityId: 'cairo' })).body).toEqual({ error: 'conflict' });
+    expect((await u.post('/api/config', { ...CONFIG, cityId: 'tanta', fajrAdjust: 30 })).status).toBe(200);
+    const changed = w.now;
+    for (let i = 0; i < 6; i++) { await goodDay(w, u); w.now = (await u.me()).today!.fajr + HOUR; await u.me(); }
+    await goodDay(w, u);
+    w.now = changed + 7 * 24 * HOUR - 1;
+    expect((await u.post('/api/config', { ...CONFIG, cityId: 'cairo' })).body).toEqual({ error: 'conflict' });
+    w.now += 1;
+    expect((await u.post('/api/config', { ...CONFIG, cityId: 'cairo' })).status).toBe(200);
+  });
+
+  it('switching cities every week never extends an open deadline', async () => {
+    const { w, u } = await started();
+    const before = (await u.me()).today!.dhuhr;
+    await u.post('/api/config', { ...CONFIG, cityId: 'losangeles', method: 'NorthAmerica' });
+    expect((await u.me()).today!.dhuhr).toBe(before);
+    w.now = before;
+    expect((await u.me()).misses).toEqual([D]);
+  });
+
+  it.each([
+    ['unknown city', { cityId: 'x' }], ['inherited name', { cityId: '__proto__' }], ['method', { method: 'constructor' }],
+    ['adjustment', { fajrAdjust: 31 }], ['fraction', { dhuhrAdjust: 1.5 }], ['units', { dailyUnits: 3 }], ['text number', { startPage: '1' }],
+    ['page', { startPage: 605 }], ['direction', { direction: 'up' }], ['extra field', { userId: 'x' }],
+  ])('refuses a bad %s', async (_n, patch) => {
+    const { u } = await started();
+    expect((await u.post('/api/config', { ...CONFIG, ...patch })).body).toEqual({ error: 'bad_request' });
+  });
+
+  it.each([
+    [[{ fromPage: 5, toPage: 4 }]], [[{ fromPage: 0, toPage: 4 }]], [[{ fromPage: 1, toPage: 605 }]], [[{ fromPage: 1, toPage: 2, x: 1 }]], ['x'], [null],
+    [Array(201).fill({ fromPage: 1, toPage: 1 })],
+  ])('refuses bad prior ranges %#', async (prior) => {
+    const w = new World(), u = await w.user('a');
+    expect((await u.post('/api/setup', { config: CONFIG, prior })).body).toEqual({ error: 'bad_request' });
+    expect((await u.me()).state).toBe('setup');
+  });
+});
+
+describe('concurrency', () => {
+  it('two devices pressing complete together: one result', async () => {
+    const { w, u } = await started();
+    await u.doAll();
+    const rs = await Promise.all([u.post('/api/complete', { day: D }), u.post('/api/complete', { day: D })]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(rs.find((r) => r.status === 409)!.body).toEqual({ error: 'closed' });
+    expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'completed'`)[0].n).toBe(1);
+  });
+
+  it('a replay and a concurrent double click with one key get the same first reply', async () => {
+    const { w, u } = await started();
+    await u.doAll();
+    const key = crypto.randomUUID();
+    const [a, b] = await Promise.all([1, 2].map(() => u.post('/api/complete', { day: D }, { key })));
+    expect([a!.status, b!.status]).toEqual([200, 200]);
+    expect(b!.body).toEqual(a!.body);
+    w.now = bounds(after(3)).dhuhr;
+    const late = await u.post('/api/complete', { day: D }, { key });
+    expect(late.body).toEqual(a!.body);
+    expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'completed'`)[0].n).toBe(1);
+  });
+
+  it('a lost reply is safe to retry after the day has closed', async () => {
+    const { w, u } = await started();
+    await u.doAll();
+    w.now = bounds(D).dhuhr - 1;
+    const key = crypto.randomUUID();
+    await u.post('/api/complete', { day: D }, { key }); // reply lost
+    w.now = bounds(D).dhuhr + HOUR;
+    expect((await u.post('/api/complete', { day: D }, { key })).status).toBe(200);
+    expect(verdicts(w)[D]).toBe('caught_up');
+  });
+
+  it('a key cannot be reused for another request, and refusals are remembered too', async () => {
+    const { u } = await started();
+    const key = crypto.randomUUID();
+    expect((await u.post('/api/complete', { day: D }, { key })).body).toEqual({ error: 'not_complete' });
+    await u.doAll();
+    expect((await u.post('/api/complete', { day: D }, { key })).body).toEqual({ error: 'not_complete' });
+    expect((await u.post('/api/excuse', { day: D }, { key })).body).toEqual({ error: 'conflict' });
+    expect((await u.post('/api/complete', { day: D })).status).toBe(200);
+  });
+
+  it('at dhuhr, the cron coming first makes a pending complete fail', async () => {
+    const { w, u } = await started();
+    await u.doAll();
+    w.now = bounds(D).dhuhr - 1;
+    let once = true;
+    w.db.beforeBatch = async (isWrite) => {
+      if (!isWrite || !once) return;
+      once = false;
+      w.now = bounds(D).dhuhr;
+      await w.cron();
+    };
+    const r = await u.post('/api/complete', { day: D });
+    expect(r.body).toEqual({ error: 'closed' });
+    expect(verdicts(w)).toMatchObject({ [D]: 'missed' });
+    expect(w.sql(`SELECT kind FROM events WHERE kind IN ('completed', 'missed')`)).toEqual([{ kind: 'missed' }]);
+  });
+
+  it('at dhuhr, a complete coming first makes the cron abort', async () => {
+    const { w, u } = await started();
+    await u.doAll();
+    let once = true;
+    w.now = bounds(D).dhuhr;
+    w.db.beforeBatch = async (isWrite) => {
+      if (!isWrite || !once) return;
+      once = false;
+      w.now = bounds(D).dhuhr - 1; // a request that read its clock just before dhuhr
+      expect((await u.post('/api/complete', { day: D })).status).toBe(200);
+      w.now = bounds(D).dhuhr;
+    };
+    await w.cron();
+    expect(verdicts(w)[D]).toBe('caught_up');
+    expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'missed'`)[0].n).toBe(0);
+  });
+
+  it('many concurrent requests settle an absence exactly once', async () => {
+    const { w, u } = await started();
+    w.now = bounds(after(5)).dhuhr;
+    await Promise.all([...Array(6)].map((_, i) => (i % 2 ? w.cron() : u.me())));
+    expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'missed'`)[0].n).toBe(5);
+    expect(w.sql('SELECT count(*) AS n FROM days')[0].n).toBe(6);
+    const version = w.sql('SELECT version FROM plan_state')[0].version;
+    await u.me(); await w.cron();
+    expect(w.sql('SELECT version FROM plan_state')[0].version).toBe(version);
+  });
+
+  it('concurrent done of different wirds are both kept', async () => {
+    const { u } = await started();
+    const rs = await Promise.all([u.post('/api/done', { day: D, wird: 'hifz' }), u.post('/api/done', { day: D, wird: 'review' })]);
+    expect(rs.map((r) => r.status)).toEqual([200, 200]);
+    expect(Object.keys((await u.me()).today!.doneAt).sort()).toEqual(['hifz', 'review']);
+    expect((await u.me()).memorizedUnits).toBe(44);
+  });
+
+  it('concurrent setup happens once', async () => {
+    const w = new World(), u = await w.user('a');
+    const rs = await Promise.all([1, 2].map((p) => u.post('/api/setup', { config: CONFIG, prior: [{ fromPage: p, toPage: p }] })));
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await u.me()).memorizedUnits).toBe(2);
+  });
+
+  it('a stale version truly aborts the whole batch', async () => {
+    const { w, u } = await started();
+    const stale = (await UserState.load(w.env.DB, u.id, ''))!, fresh = (await UserState.load(w.env.DB, u.id, ''))!;
+    await fresh.done(D, 'review', w.now);
+    await fresh.commit();
+    await stale.done(D, 'hifz', w.now);
+    const snapshot = () => ['plan_state', 'days', 'events', 'memorized', 'idempotency'].map((t) => w.sql(`SELECT * FROM ${t}`));
+    const before = snapshot();
+    await expect(stale.commit({ key: 'k', hash: 'h', status: 200, response: '{}', at: w.now })).rejects.toThrow(/stale_version/);
+    expect(snapshot()).toEqual(before);
+    // And a guard on an account that no longer exists aborts too.
+    expect(() => w.sql(`INSERT INTO version_guard VALUES ('nobody', 0)`)).toThrow(/stale_version/);
+  });
+
+  it('a request in flight while the account is deleted writes nothing', async () => {
+    const { w, u } = await started();
+    let once = true;
+    w.db.beforeBatch = async (isWrite) => {
+      if (!isWrite || !once) return;
+      once = false;
+      expect((await u.call('DELETE', '/api/account', { confirm: 'a@x.test' })).status).toBe(204);
+    };
+    expect((await u.post('/api/done', { day: D, wird: 'hifz' })).body).toEqual({ error: 'unauthenticated' });
+    for (const t of ['users', 'days', 'events', 'memorized', 'idempotency']) expect(w.sql(`SELECT * FROM ${t}`)).toEqual([]);
+  });
+
+  it('an error while writing keeps nothing and is not reported as success', async () => {
+    const { w, u } = await started();
+    const before = w.sql('SELECT * FROM days');
+    w.db.beforeBatch = async (isWrite) => { if (isWrite) throw new Error('quota exceeded'); };
+    const r = await u.post('/api/done', { day: D, wird: 'hifz' });
+    expect([r.status, r.body]).toEqual([500, { error: 'server' }]);
+    w.db.beforeBatch = null;
+    expect(w.sql('SELECT * FROM days')).toEqual(before);
+  });
+});
+
+describe('cron', () => {
+  it('settles users in turn, a few per run, and one broken user does not block the rest', async () => {
+    const w = new World();
+    const users = [];
+    for (const n of ['a', 'b', 'c', 'd', 'e']) { const u = await w.user(n); await u.setup(); users.push(u); }
+    w.db.sqlite.prepare('UPDATE configs SET config = ? WHERE user_id = ?').run('{"cityId":"gone"}', users[0]!.id);
+    w.now = bounds(D).dhuhr;
+    await w.cron(); await w.cron(); await w.cron();
+    expect(w.sql(`SELECT count(*) AS n FROM days WHERE verdict = 'missed'`)[0].n).toBeGreaterThanOrEqual(4);
+  });
+
+  it('stays within the free query limit of one invocation', async () => {
+    const w = new World();
+    for (const n of ['a', 'b', 'c', 'd']) { const u = await w.user(n); await u.setup(); await u.finish(); }
+    w.now = bounds(after(6)).dhuhr;
+    w.db.statements = 0;
+    await w.cron();
+    expect(w.db.statements).toBeLessThanOrEqual(50);
+  });
+
+  it('does not settle a revoked user, and forgets expired sessions', async () => {
+    const { w, u } = await started();
+    w.revoke('a@x.test');
+    w.now = bounds(after(40)).dhuhr;
+    await w.cron();
+    expect(verdicts(w)).toEqual({ [D]: null });
+    expect(w.sql('SELECT * FROM sessions')).toEqual([]);
+    expect((await u.get('/api/me')).status).toBe(401);
+  });
+});
+
+describe('log and export', () => {
+  it('pages through every closed day, newest first', async () => {
+    const { w } = await started();
+    w.now = bounds(after(50)).start + HOUR;
+    const u = await w.login('a');
+    const seen: string[] = [];
+    let next: string | null = null;
+    do {
+      const r: any = (await u.get(`/api/log${next ? `?before=${next}` : ''}`)).body;
+      seen.push(...r.days.map((d: any) => d.day));
+      next = r.next;
+    } while (next);
+    expect(seen).toEqual([...Array(50)].map((_, i) => after(49 - i)));
+    const first = (await u.get('/api/log')).body.days[0];
+    expect(Object.keys(first).sort()).toEqual(['cancelledMiss', 'completedAt', 'day', 'doneAt', 'excuseAt', 'hifz', 'isRepeat', 'rabt', 'repeat', 'review', 'verdict']);
+  });
+
+  it('exports everything, across pages', async () => {
+    const { w } = await started([{ fromPage: 1, toPage: 604 }]);
+    w.now = bounds(after(350)).start + HOUR;
+    const u = await w.login('a');
+    for (let i = 0; i < 6; i++) await u.me();
+    const r = await u.get('/api/export');
+    expect(r.headers.get('Content-Disposition')).toContain('attachment');
+    expect(r.body).toMatchObject({ name: 'a', email: 'a@x.test' });
+    expect(r.body.memorized).toHaveLength(1208);
+    expect(r.body.days).toHaveLength(350);
+    expect(r.body.days[0]).toMatchObject({ day: D, verdict: 'missed', assignment: { hifz: [] } });
+    expect(r.body.events.length).toBe(w.sql('SELECT * FROM events').length);
+    expect(r.body.sessions).toHaveLength(w.sql('SELECT * FROM sessions').length);
+    for (const x of w.sql('SELECT token_hash FROM sessions')) expect(JSON.stringify(r.body)).not.toContain(x.token_hash);
+  });
+});

@@ -1,0 +1,37 @@
+name = "tikrar-personal"
+main = "worker/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+
+# Variables and secrets: see .dev.vars.example. DEV_LOGIN must never be set here.
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+# Every response passes through the Worker so the CSP and headers are always present.
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tikrar"
+# Placeholder; replaced when the real database is created (phase 4).
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[ratelimits]]
+name = "LOGIN_LIMITER"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "USER_LIMITER"
+namespace_id = "1002"
+simple = { limit = 120, period = 60 }
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[observability]
+enabled = false

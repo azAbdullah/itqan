@@ -1,0 +1,234 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { boundsOf, hijriMonth, programDay, type Place } from './clock';
+import { addDays, daysBetween } from './dates';
+import { standing, type StandingEvent } from './standing';
+import { canComplete, canExcuse, judge, type Progress } from './verdict';
+import {
+  freshAssignment, memorize, pageOf, repeatAssignment, splitEvenly, tahzib, UNITS,
+  type Plan, type Unit,
+} from './wird';
+
+const makkah: Place = {
+  latitude: 21.4225, longitude: 39.8262, timeZone: 'Asia/Riyadh', method: 'UmmAlQura',
+  fajrAdjust: 0, dhuhrAdjust: 0,
+};
+const toronto: Place = {
+  latitude: 43.65, longitude: -79.38, timeZone: 'America/Toronto', method: 'NorthAmerica',
+  fajrAdjust: 0, dhuhrAdjust: 0,
+};
+const page = (p: number): Unit[] => [p * 2 - 1, p * 2];
+const pages = (us: Unit[]) => [...new Set(us.map(pageOf))];
+const everything = Array.from({ length: UNITS }, (_, i) => i + 1);
+const emptyPlan = (): Plan => ({
+  order: everything, dailyUnits: 2, memorized: new Map(), pendingRepeat: new Set(), cycle: null,
+});
+
+describe('dates', () => {
+  it('handles boundaries and rejects bad days', () => {
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(daysBetween('2026-03-07', '2026-03-09')).toBe(2);
+    expect(() => addDays('2026-02-30', 1)).toThrow();
+  });
+});
+
+describe('clock', () => {
+  it('turns the day at fajr exactly', () => {
+    const { start } = boundsOf('2026-12-02', makkah);
+    expect(programDay(start - 1, makkah)).toBe('2026-12-01');
+    expect(programDay(start, makkah)).toBe('2026-12-02');
+  });
+  it('gives plausible Makkah times', () => {
+    const b = boundsOf('2026-12-02', makkah);
+    const hour = (t: number) => (t / 3_600_000 + 3) % 24;
+    expect(hour(b.start)).toBeGreaterThan(5);
+    expect(hour(b.start)).toBeLessThan(5.7);
+    expect(hour(b.dhuhr)).toBeGreaterThan(12);
+    expect(hour(b.dhuhr)).toBeLessThan(12.6);
+  });
+  it('joins days with no gap all year, across DST', () => {
+    for (let d = '2026-01-01'; d < '2027-01-01'; d = addDays(d, 1)) {
+      const b = boundsOf(d, toronto);
+      expect(b.start).toBeLessThan(b.fajr);
+      expect(b.fajr).toBeLessThan(b.dhuhr);
+      expect(boundsOf(addDays(d, 1), toronto).start).toBe(b.fajr);
+      expect(programDay(b.start, toronto)).toBe(d);
+      expect(programDay(b.fajr - 1, toronto)).toBe(d);
+    }
+  });
+  it('rejects large adjustments', () => {
+    expect(() => boundsOf('2026-12-02', { ...makkah, fajrAdjust: 31 })).toThrow();
+  });
+  it('knows the Hijri month and its correction', () => {
+    expect(hijriMonth('2026-12-02')).toBe('1448-06');
+    let first = '2026-12-02';
+    while (hijriMonth(first) === '1448-06') first = addDays(first, 1);
+    expect(hijriMonth(first)).toBe('1448-07');
+    expect(hijriMonth(first, -1)).toBe('1448-06');
+  });
+});
+
+describe('verdict', () => {
+  const b = { start: 100, fajr: 200, dhuhr: 300 };
+  const a = { repeat: [1], rabt: [2], review: [{ unit: 3 }], hifz: [4] };
+  const at = (t: number): Progress['doneAt'] => ({ repeat: t, rabt: t, review: t, hifz: t });
+  it.each([[199, 'done'], [200, 'caught_up'], [299, 'caught_up'], [300, 'missed']])(
+    'complete pressed at %s -> %s',
+    (t, v) => expect(judge(a, { doneAt: at(150), completedAt: t }, b, 400)).toBe(v));
+  it.each([[199, 'open'], [200, 'grace'], [299, 'grace'], [300, 'missed']])(
+    'finished but complete not pressed, now %s -> %s',
+    (now, v) => expect(judge(a, { doneAt: at(150) }, b, now)).toBe(v));
+  it('allows complete only when everything is finished and only in time', () => {
+    expect(canComplete(a, { doneAt: at(150) }, b, 299)).toBe(true);
+    expect(canComplete(a, { doneAt: at(150) }, b, 300)).toBe(false);
+    expect(canComplete(a, { doneAt: {} }, b, 150)).toBe(false);
+    expect(canComplete(a, { doneAt: at(150), completedAt: 160 }, b, 170)).toBe(false);
+  });
+  const three = { repeat: 150, rabt: 150, review: 150 };
+  it('excuse alone is not enough; complete must follow it before dhuhr', () => {
+    expect(judge(a, { doneAt: three, excuseAt: 160 }, b, 400)).toBe('missed');
+    expect(judge(a, { doneAt: three, excuseAt: 160, completedAt: 170 }, b, 400)).toBe('excused');
+    expect(judge(a, { doneAt: three, excuseAt: 160, completedAt: 299 }, b, 400)).toBe('excused');
+    expect(judge(a, { doneAt: three, excuseAt: 160, completedAt: 300 }, b, 400)).toBe('missed');
+    expect(judge(a, { doneAt: three, excuseAt: 140, completedAt: 170 }, b, 400)).toBe('missed');
+    expect(judge(a, { doneAt: three, completedAt: 170 }, b, 400)).toBe('missed');
+    expect(canExcuse(a, { doneAt: three }, b, 250)).toBe(true);
+    expect(canExcuse(a, { doneAt: three }, b, 300)).toBe(false);
+    expect(canExcuse(a, { doneAt: at(150) }, b, 160)).toBe(false);
+  });
+  it('hifz finished after an excuse counts as a full completion', () => {
+    expect(judge(a, { doneAt: { ...three, hifz: 165 }, excuseAt: 160, completedAt: 170 }, b, 400)).toBe('done');
+  });
+  it('missing any priority wird is a full miss, even with hifz and an excuse', () => {
+    for (const k of ['repeat', 'rabt', 'review'] as const) {
+      const doneAt = at(150);
+      delete doneAt[k];
+      expect(judge(a, { doneAt, excuseAt: 160, completedAt: 170 }, b, 400)).toBe('missed');
+      expect(canExcuse(a, { doneAt }, b, 150)).toBe(false);
+      expect(canComplete(a, { doneAt, excuseAt: 160 }, b, 170)).toBe(false);
+    }
+  });
+  it('does not require an empty wird', () => {
+    const doneAt = { repeat: 110, review: 110, hifz: 110 };
+    expect(canComplete({ ...a, rabt: [] }, { doneAt }, b, 150)).toBe(true);
+  });
+});
+
+describe('wirds', () => {
+  const hundred = (): Plan => {
+    let plan = emptyPlan();
+    for (let p = 1; p <= 100; p++) plan = memorize(plan, page(p), addDays('2026-12-02', p - 101));
+    return { ...plan, pendingRepeat: new Set(page(100)) };
+  };
+  it('matches the agreed example', () => {
+    const { assignment: x } = freshAssignment(hundred(), '2026-12-02');
+    expect(pages(x.repeat)).toEqual([100]);
+    expect(pages(x.rabt)).toEqual(Array.from({ length: 29 }, (_, i) => 71 + i));
+    expect(pages(x.review.map((i) => i.unit))).toHaveLength(10);
+    expect(pages(x.hifz)).toEqual([101]);
+  });
+  it('makes a page leaving rabt wait for the next review cycle', () => {
+    let plan = hundred();
+    const seen: number[][] = [];
+    for (let i = 0; i < 8; i++) {
+      const day = addDays('2026-12-02', i), r = freshAssignment(plan, day);
+      seen.push(pages(r.assignment.review.map((x) => x.unit)));
+      plan = memorize(r.plan, r.assignment.hifz, day);
+    }
+    expect(seen.slice(0, 7).flat()).toEqual(Array.from({ length: 70 }, (_, i) => i + 1));
+    expect(seen[7]![0]).toBe(1);
+    expect(seen[7]).toHaveLength(11);
+  });
+  it('repeats a morning catch-up the day after it was really memorized', () => {
+    const plan = memorize(emptyPlan(), page(1), '2026-12-02');
+    let r = freshAssignment(plan, '2026-12-02');
+    expect(r.assignment.repeat).toEqual([]);
+    expect(r.assignment.rabt).toEqual([]);
+    r = freshAssignment(memorize(r.plan, page(2), '2026-12-02'), '2026-12-03');
+    expect(pages(r.assignment.repeat)).toEqual([1, 2]);
+  });
+  it('repeats a missed day but keeps memorized hifz', () => {
+    const r = freshAssignment(hundred(), '2026-12-02');
+    const after = memorize(r.plan, r.assignment.hifz, '2026-12-02');
+    expect(repeatAssignment(r.assignment, after.memorized)).toEqual({ ...r.assignment, hifz: [] });
+    const next = freshAssignment(after, '2026-12-04').assignment;
+    expect(pages(next.repeat)).toEqual([101]);
+    expect(pages(next.hifz)).toEqual([102]);
+  });
+  it('splits evenly, completely, and never splits a page', () => {
+    fc.assert(fc.property(fc.uniqueArray(fc.integer({ min: 1, max: UNITS })), (units) => {
+      const parts = splitEvenly(units), sizes = parts.map((p) => pages(p).length);
+      expect(parts.flat().sort((a, b) => a - b)).toEqual([...units].sort((a, b) => a - b));
+      expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+      expect(new Set(parts.flatMap(pages)).size).toBe(parts.flatMap(pages).length);
+    }));
+  });
+  it('covers the whole mushaf in seven ahzab', () => {
+    const all = Array.from({ length: 7 }, (_, i) => tahzib(i));
+    expect(new Set(all.flat().map((i) => i.unit)).size).toBe(UNITS);
+    expect(all.flat()).toHaveLength(UNITS + 2);
+    expect(all[0]!.at(-1)).toEqual({ unit: 212, segment: 'before' });
+    expect(all[1]![0]).toEqual({ unit: 211, segment: 'after' });
+  });
+  it('keeps pages in rabt out of their hizb until 30 days pass', () => {
+    const memorized = new Map<Unit, string | null>(everything.map((u) => [u, null]));
+    for (const u of page(604)) memorized.set(u, '2026-12-01');
+    const plan: Plan = { ...emptyPlan(), memorized, cycle: { kind: 'tahzib', next: 6 } };
+    const during = freshAssignment(plan, '2026-12-31').assignment;
+    expect(pages(during.rabt)).toEqual([604]);
+    expect(pages(during.review.map((i) => i.unit)).at(-1)).toBe(603);
+    const after = freshAssignment(plan, '2027-01-01').assignment;
+    expect(after.rabt).toEqual([]);
+    expect(pages(after.review.map((i) => i.unit)).at(-1)).toBe(604);
+  });
+});
+
+describe('standing', () => {
+  const monthOf = (d: string) => d.slice(0, 7);
+  const miss = (...days: string[]): StandingEvent[] => days.map((day) => ({ type: 'missed', day }));
+  const four = miss('2026-01-01', '2026-01-05', '2026-01-09', '2026-01-20');
+  const five = [...four, ...miss('2026-01-25')];
+  const reopened: StandingEvent[] = [...five, { type: 'reopened', day: '2026-01-26' }];
+
+  it('gives four chances; the fifth suspends', () => {
+    expect(standing(four, '2026-01-21', monthOf)).toMatchObject({ suspendedSince: null, chancesLeft: 0 });
+    expect(standing(five, '2026-01-26', monthOf).suspendedSince).toBe('2026-01-25');
+  });
+  it('resets on a new month but never reopens', () => {
+    expect(standing([...four, ...miss('2026-02-01')], '2026-02-02', monthOf))
+      .toMatchObject({ suspendedSince: null, chancesLeft: 3 });
+    expect(standing(five, '2026-03-02', monthOf).suspendedSince).toBe('2026-01-25');
+  });
+  it('gives two chances after reopening, then returns to normal', () => {
+    expect(standing(reopened, '2026-01-26', monthOf).chancesLeft).toBe(2);
+    const two = [...reopened, ...miss('2026-01-27', '2026-01-28')];
+    expect(standing(two, '2026-01-29', monthOf).suspendedSince).toBeNull();
+    expect(standing([...two, ...miss('2026-01-29')], '2026-01-30', monthOf).suspendedSince).toBe('2026-01-29');
+    expect(standing(reopened, '2026-02-01', monthOf).chancesLeft).toBe(4);
+  });
+  it('gives the two chances in the month of reopening', () => {
+    const late: StandingEvent[] = [...five, { type: 'reopened', day: '2026-02-10' }];
+    expect(standing(late, '2026-02-10', monthOf).chancesLeft).toBe(2);
+  });
+  it('lifts a suspension when a miss is cancelled, in any input order', () => {
+    expect(standing(five.slice(1), '2026-01-26', monthOf).suspendedSince).toBeNull();
+    expect(standing([...reopened].reverse(), '2026-01-26', monthOf))
+      .toEqual(standing(reopened, '2026-01-26', monthOf));
+  });
+  it('lets an admin suspend', () => {
+    expect(standing([{ type: 'suspended', day: '2026-01-02' }], '2026-01-03', monthOf).suspendedSince)
+      .toBe('2026-01-02');
+  });
+});
+
+it('runs ten years to khatm and tahzib', () => {
+  const started = performance.now();
+  let plan = emptyPlan(), day = '2026-01-01';
+  for (let i = 0; i < 3650; i++, day = addDays(day, 1)) {
+    const r = freshAssignment(plan, day);
+    plan = memorize(r.plan, r.assignment.hifz, day);
+  }
+  expect(plan.memorized.size).toBe(UNITS);
+  expect(plan.cycle?.kind).toBe('tahzib');
+  console.log('ms per day', ((performance.now() - started) / 3650).toFixed(3));
+}, 30_000);

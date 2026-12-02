@@ -1,0 +1,18 @@
+node_modules/
+dist/
+# Personal records must never be committed
+private/
+*.csv
+*.xlsx
+*.pdf
+*.backup.json
+.env*
+.dev.vars*
+*.png
+*.jpg
+*.jpeg
+exports/
+.wrangler/
+*.pem
+*.key
+!.dev.vars.example

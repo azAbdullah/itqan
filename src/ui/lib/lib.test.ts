@@ -1,0 +1,210 @@
+import { describe, expect, it } from 'vitest';
+import { tahzib } from '../../domain/wird';
+import type { LogDay, Me, Today } from '../../shared/api';
+import { boundaryDelay, clockOffset, deadline } from './clock';
+import { addCount, draftKey, loadDraft, pruneDrafts, toggleCheck } from './drafts';
+import { amount, asItems, duration, formatRanges, groupPages, num, pageKey, parseNum } from './format';
+import { Intentions, intentionId } from './intentions';
+import { appendDays, filterLog, parseLog } from './log';
+import { checkConfig, countPages, covers, juzRange, mergeRanges, parseCities, removeRange } from './setup';
+import { browserStore, clearAll, loadMe, memoryStore, saveMe } from './storage';
+import { strategy } from './swStrategy';
+import { screenFor, tabOf, todayView } from './view';
+
+const pages = (from: number, to: number) => Array.from({ length: (to - from + 1) * 2 }, (_, i) => from * 2 - 1 + i);
+const today = (over: Partial<Today> = {}): Today => ({
+  day: '2026-12-02', verdict: 'open', isGrace: false, isRepeat: false, fajr: 100, dhuhr: 200, repeat: [1, 2], rabt: [], review: [],
+  hifz: [3, 4], doneAt: {}, excuseAt: null, canExcuse: false, canComplete: false, ...over,
+});
+const me = (over: Partial<Me> = {}): Me => ({
+  serverNow: 0, csrf: 'secret', name: 'n', email: 'A@x.test', isAdmin: false, state: 'active', config: null, today: today(),
+  misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0, ...over,
+});
+
+describe('format', () => {
+  it('joins whole pages into ranges', () => {
+    expect(formatRanges(asItems([...pages(1, 5), ...pages(9, 9), ...pages(11, 12)])).text).toBe('١–٥، ٩، ١١–١٢');
+    expect(formatRanges(asItems(pages(4, 6))).spoken).toBe('من صفحة ٤ إلى ٦');
+    expect(formatRanges([]).text).toBe('');
+  });
+  it('keeps half pages out of ranges', () => {
+    expect(formatRanges(asItems([1, 2, 3, 4, 5])).text).toBe('١–٢، ٣ (النصف الأول)');
+    expect(formatRanges(asItems([6])).text).toBe('٣ (النصف الثاني)');
+  });
+  it('separates the page two ahzab share', () => {
+    expect(formatRanges(tahzib(0)).text).toBe('١–١٠٥، ١٠٦ (إلى آخر النساء)');
+    expect(formatRanges(tahzib(1)).text).toBe('١٠٦ (من أول المائدة)، ١٠٧–٢٠٧');
+    const both = groupPages([...tahzib(1).slice(0, 2), ...tahzib(0).slice(-2)]);
+    expect(both.map(pageKey)).toEqual(['106:before', '106:after']);
+  });
+  it('reads Arabic, Persian and Latin digits', () => {
+    expect([parseNum('١٢'), parseNum('۱۲'), parseNum(' 12 '), parseNum('1.5'), parseNum('-1'), parseNum('')]).toEqual([12, 12, 12, null, null, null]);
+    expect(num(604)).toBe('٦٠٤');
+  });
+  it('states amounts and durations', () => {
+    expect([0, 1, 2, 3, 4, 6, 22].map((n) => amount(asItems(Array.from({ length: n }, (_, i) => i + 1)))))
+      .toEqual(['لا يوجد', 'نصف صفحة', 'صفحة', 'صفحة ونصف', 'صفحتان', '٣ صفحات', '١١ صفحة']);
+    expect(duration(3_661_000)).toBe('٠١:٠١:٠١');
+    expect(duration(-5)).toBe('٠٠:٠٠:٠٠');
+  });
+});
+
+describe('drafts', () => {
+  it('are kept per user and day', () => {
+    const s = memoryStore();
+    addCount(s, 'a', '2026-01-02', 'hifz:1', 1);
+    addCount(s, 'a', '2026-01-02', 'hifz:1', 1);
+    toggleCheck(s, 'a', '2026-01-02', 'rabt:1');
+    expect(loadDraft(s, 'a', '2026-01-02')).toEqual({ checks: { 'rabt:1': true }, counts: { 'hifz:1': 2 } });
+    expect(loadDraft(s, 'b', '2026-01-02').counts).toEqual({});
+    expect(loadDraft(s, 'a', '2026-01-03').counts).toEqual({});
+  });
+  it('undo never goes below zero and unchecking removes the mark', () => {
+    const s = memoryStore();
+    expect(addCount(s, 'a', 'd', 'k', -1).draft.counts).toEqual({});
+    toggleCheck(s, 'a', 'd', 'k');
+    expect(toggleCheck(s, 'a', 'd', 'k').draft.checks).toEqual({});
+  });
+  it('survive damaged data and report a failed save', () => {
+    const s = memoryStore();
+    s.setItem(draftKey('a', 'd'), '{"counts":{"x":-3,"y":1.5,"z":2},"checks":7}');
+    expect(loadDraft(s, 'a', 'd')).toEqual({ checks: {}, counts: { z: 2 } });
+    s.setItem(draftKey('a', 'd'), '{');
+    expect(loadDraft(s, 'a', 'd').counts).toEqual({});
+    s.setItem = () => { throw new Error('full'); };
+    expect(addCount(s, 'a', 'd', 'k', 1).saved).toBe(false);
+  });
+  it('are pruned for earlier days of the same user only', () => {
+    const s = memoryStore();
+    for (const [u, d] of [['a', '2026-01-01'], ['a', '2026-01-02'], ['b', '2026-01-01']]) addCount(s, u!, d!, 'k', 1);
+    pruneDrafts(s, 'a', '2026-01-02');
+    expect([s.getItem(draftKey('a', '2026-01-01')), s.length]).toEqual([null, 2]);
+  });
+});
+
+describe('storage', () => {
+  it('never stores the write token', () => {
+    const s = memoryStore();
+    saveMe(s, { me: me(), savedAt: 1, offset: 2 });
+    expect(loadMe(s)!.me.csrf).toBe('');
+    expect(s.getItem('hifz:me')).not.toContain('secret');
+  });
+  it('drops an old copy when a new one cannot be saved', () => {
+    const s = memoryStore();
+    saveMe(s, { me: me(), savedAt: 1, offset: 0 });
+    s.setItem = () => { throw new Error('full'); };
+    saveMe(s, { me: me({ email: 'b@x.test' }), savedAt: 2, offset: 0 });
+    expect(loadMe(s)).toBeNull();
+  });
+  it('clears only our own keys and tolerates blocked storage', () => {
+    const s = memoryStore();
+    s.setItem('other', '1'); s.setItem('hifz:draft:a:d', '1'); s.setItem('hifz:me', '1');
+    clearAll(s);
+    expect([s.length, s.getItem('other')]).toEqual([1, '1']);
+    expect(browserStore(() => { throw new Error('blocked'); }).lasting).toBe(false);
+  });
+});
+
+describe('intentions', () => {
+  const make = (store = memoryStore()) => {
+    let now = 0, n = 0;
+    return { i: new Intentions(store, () => now, () => `k${++n}`), store, go: (ms: number) => { now += ms; } };
+  };
+  it('reuses the key for the same intention only', () => {
+    const { i } = make();
+    const a = intentionId('u', 'POST', '/api/done', { wird: 'rabt' }), b = intentionId('u', 'POST', '/api/done', { wird: 'hifz' });
+    expect([i.take(a), i.take(a), i.take(b), i.take(a)]).toEqual([
+      { key: 'k1', retry: false }, { key: 'k1', retry: true }, { key: 'k2', retry: false }, { key: 'k3', retry: false }]);
+  });
+  it('starts over once settled or too old, and survives a reload', () => {
+    const t = make();
+    t.i.take('a');
+    expect(new Intentions(t.store, () => 0, () => 'new').take('a')).toEqual({ key: 'k1', retry: true });
+    t.go(10 * 60_000);
+    expect(t.i.take('a').key).toBe('k2');
+    t.i.clear();
+    expect(t.i.take('a').key).toBe('k3');
+  });
+});
+
+describe('clock', () => {
+  it('uses the request midpoint and the right boundary', () => {
+    expect(clockOffset(1100, 0, 200)).toBe(1000);
+    expect(deadline(today())).toBe(100);
+    expect(deadline(today({ isGrace: true }))).toBe(200);
+    expect([0, 1, 9].map(boundaryDelay)).toEqual([2000, 5000, 60_000]);
+  });
+});
+
+describe('routing', () => {
+  it('follows the account state', () => {
+    const at = (m: Me | null, hash = '') => screenFor('ready', m, hash).name;
+    expect(screenFor('signin', me(), '#/log').name).toBe('signin');
+    expect(at(null)).toBe('loading');
+    expect(at(me({ state: 'setup' }), '#/log')).toBe('setup');
+    expect(at(me({ state: 'revoked' }), '#/settings')).toBe('revoked');
+    expect(at(me({ state: 'suspended', today: null }))).toBe('suspended');
+    expect(at(me({ state: 'suspended', today: null }), '#/log')).toBe('log');
+    expect(at(me({ state: 'awaiting_approval', today: null }))).toBe('awaiting');
+    expect(at(me())).toBe('today');
+    expect(at(me({ today: null }))).toBe('error');
+    expect(screenFor('ready', me(), '#/log/2026-01-01')).toEqual({ name: 'day', day: '2026-01-01' });
+    expect(at(me(), '#/log/<script>')).toBe('today');
+    expect(tabOf({ name: 'day', day: 'x' })).toBe('log');
+  });
+  it('derives the day view from server fields only', () => {
+    expect(todayView(today())).toMatchObject({ kind: 'working', remaining: ['repeat', 'hifz'], waitingForComplete: false });
+    const finished = today({ doneAt: { repeat: 1, hifz: 2 } });
+    expect(todayView(finished)).toMatchObject({ remaining: [], waitingForComplete: false });
+    expect(todayView({ ...finished, canComplete: true })).toMatchObject({ waitingForComplete: true });
+    expect(todayView(today({ verdict: 'excused' }))).toEqual({ kind: 'closed', verdict: 'excused' });
+    expect(todayView(today({ verdict: 'grace', isGrace: true }))).toMatchObject({ grace: true });
+  });
+});
+
+describe('setup', () => {
+  it('knows the juz pages', () => {
+    const all = Array.from({ length: 30 }, (_, i) => juzRange(i + 1));
+    expect([all[0], all[5], all[29]]).toEqual([{ fromPage: 1, toPage: 21 }, { fromPage: 102, toPage: 120 }, { fromPage: 582, toPage: 604 }]);
+    expect(mergeRanges(all)).toEqual([{ fromPage: 1, toPage: 604 }]);
+  });
+  it('merges, cuts and counts ranges without changing its input', () => {
+    const input = [{ fromPage: 10, toPage: 20 }, { fromPage: 1, toPage: 12 }];
+    expect(mergeRanges(input)).toEqual([{ fromPage: 1, toPage: 20 }]);
+    expect(input[1]).toEqual({ fromPage: 1, toPage: 12 });
+    expect(removeRange(input, { fromPage: 5, toPage: 6 })).toEqual([{ fromPage: 1, toPage: 4 }, { fromPage: 7, toPage: 20 }]);
+    expect([countPages(input), covers(input, { fromPage: 3, toPage: 18 }), covers(input, { fromPage: 3, toPage: 21 })]).toEqual([20, true, false]);
+  });
+  it('checks the config and the city list', () => {
+    const c = { cityId: 'x', method: 'Egyptian' as const, fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2 as const, direction: 'from_start' as const, startPage: 1 };
+    expect(checkConfig(c)).toEqual({});
+    expect(Object.keys(checkConfig({ ...c, cityId: '', startPage: 605, fajrAdjust: 31 })).sort()).toEqual(['cityId', 'fajrAdjust', 'startPage']);
+    expect(parseCities([{ id: 'a', name: 'b', method: 'Dubai', latitude: 1 }, { id: 'a', name: 'b', method: 'toString' }])).toHaveLength(1);
+    expect(parseCities({})).toBeNull();
+  });
+});
+
+describe('log', () => {
+  const day = (d: string, over: Partial<LogDay> = {}): LogDay => ({
+    day: d, verdict: 'done', cancelledMiss: false, isRepeat: false, repeat: [], rabt: [], review: [], hifz: [], doneAt: {}, excuseAt: null, completedAt: null, ...over });
+  it('filters by verdict and page', () => {
+    const days = [day('1', { hifz: [9] }), day('2', { verdict: 'missed', review: [{ unit: 10 }] }), day('3')];
+    expect(filterLog(days, 'all', 5).map((d) => d.day)).toEqual(['1', '2']);
+    expect(filterLog(days, 'missed', null).map((d) => d.day)).toEqual(['2']);
+  });
+  it('does not repeat days and rejects other shapes', () => {
+    expect(appendDays([day('2')], [day('2'), day('1')]).map((d) => d.day)).toEqual(['2', '1']);
+    expect(parseLog({ days: [], next: null })).toEqual({ days: [], next: null });
+    expect(parseLog({ days: 1 })).toBeNull();
+  });
+});
+
+describe('service worker', () => {
+  it('never touches private or foreign requests', () => {
+    const how = (path: string, method = 'GET', mode = 'cors') =>
+      strategy(method, mode, new URL(path, 'https://a.test'), 'https://a.test', new Set(['/', '/assets/x.js']));
+    expect(['/api/me', '/auth/login', '/admin', '/assets/y.js', '/assets/x.js?q=1', 'https://b.test/assets/x.js'].map((p) => how(p))).toEqual(Array(6).fill('bypass'));
+    expect(['/api/export', '/auth/login', '/admin/', '/other'].map((p) => how(p, 'GET', 'navigate'))).toEqual(Array(4).fill('bypass'));
+    expect([how('/assets/x.js'), how('/assets/x.js', 'POST'), how('/?error=x', 'GET', 'navigate')]).toEqual(['asset', 'bypass', 'shell']);
+  });
+});
