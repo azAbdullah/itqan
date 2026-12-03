@@ -1,0 +1,24 @@
+name: اقتراح
+description: ميزة أو تعديل لإتقان
+title: "اقتراح: "
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: الاقتراح
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: مثال
+      description: ماذا تفعل، وماذا يظهر؟
+  - type: dropdown
+    id: priority
+    attributes:
+      label: الأولوية
+      options: [عادية, مهمة, لاحقًا]
+  - type: input
+    id: source
+    attributes:
+      label: رابط مصدر (إن وجد)

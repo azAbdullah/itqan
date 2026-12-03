@@ -4,6 +4,7 @@
 
 - [HANDOFF.md](HANDOFF.md): القواعد وخريطة الكود والمتبقي.
 - [ALGORITHM.md](ALGORITHM.md): العقلية والخوارزمية كاملة.
+- [ROADMAP.md](ROADMAP.md): اقتراحات المستقبل.
 - [DEPLOY.md](DEPLOY.md): النشر.
 
 ```
