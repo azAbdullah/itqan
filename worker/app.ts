@@ -58,6 +58,9 @@ export async function runCron(env: Env, deps: Deps): Promise<void> {
      ORDER BY p.next_due LIMIT ?3`).bind(now, env.ADMIN_SUB ?? '', CRON_USERS).all<{ user_id: string }>();
   for (const { user_id: id } of results) {
     try {
+      // Moved to the back of the queue first, so a run that dies here cannot block the others;
+      // the commit sets the real time.
+      await env.DB.prepare('UPDATE plan_state SET next_due = ? WHERE user_id = ?').bind(now + CRON_RETRY_MS, id).run();
       const state = await UserState.load(env.DB, id, '');
       if (!state) continue;
       await state.settle(now);
@@ -66,8 +69,6 @@ export async function runCron(env: Env, deps: Deps): Promise<void> {
     } catch (e) {
       if (isRetryable(e)) continue; // a request settled it first
       console.error('cron_error', e instanceof Error ? e.name : 'unknown');
-      // One broken account must not keep the others waiting.
-      await env.DB.prepare('UPDATE plan_state SET next_due = ? WHERE user_id = ?').bind(now + CRON_RETRY_MS, id).run();
     }
   }
   await env.DB.batch([

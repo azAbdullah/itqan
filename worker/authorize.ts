@@ -25,6 +25,8 @@ export interface Route {
   keyed?: boolean;
   admin?: boolean;
   maxBody?: number;
+  /** A lower limit for what reads a whole history. */
+  limit?: 'export';
 }
 export interface Authorized { session: Session; body: Record<string, unknown>; key: string }
 
@@ -59,9 +61,9 @@ export async function readSession(request: Request, env: Env, now: number): Prom
 /** Fixed window per isolate: a first barrier that costs no database writes. */
 const windows = new Map<string, number>();
 let windowAt = 0;
-export const LOCAL_LIMITS = { login: 20, user: 120 };
+export const LOCAL_LIMITS = { login: 20, user: 120, export: 3 };
 
-export async function rateLimit(kind: 'login' | 'user', id: string, env: Env, now: number): Promise<void> {
+export async function rateLimit(kind: 'login' | 'user' | 'export', id: string, env: Env, now: number): Promise<void> {
   const minute = Math.floor(now / 60_000);
   if (minute !== windowAt || windows.size > 10_000) { windows.clear(); windowAt = minute; }
   const key = `${kind}:${id}`, count = (windows.get(key) ?? 0) + 1;
@@ -109,8 +111,10 @@ export async function authorize(request: Request, env: Env, route: Route, now: n
   const session = await readSession(request, env, now);
   if (!session) throw new HttpError('unauthenticated');
   await rateLimit('user', session.user.id, env, now);
+  if (route.limit) await rateLimit(route.limit, session.user.id, env, now);
   // The other states are only known once the days are settled; see requireState.
   if (session.user.revoked && !route.states.includes('revoked')) throw new HttpError('forbidden');
+  if (route.admin && !session.user.isAdmin) throw new HttpError('forbidden');
   for (const name of new URL(request.url).searchParams.keys()) {
     if (!route.query?.includes(name)) throw new HttpError('bad_request');
   }
@@ -123,7 +127,6 @@ export async function authorize(request: Request, env: Env, route: Route, now: n
     }
     if (route.fields) body = await readBody(request, route.fields, route.maxBody ?? MAX_BODY);
   }
-  if (route.admin && !session.user.isAdmin) throw new HttpError('forbidden');
   return { session, body, key };
 }
 

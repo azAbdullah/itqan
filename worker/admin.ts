@@ -26,7 +26,7 @@ export async function overview(env: Env, _auth: Authorized, _url: URL, now: numb
           ORDER BY id DESC LIMIT 1) AS last_at
       FROM users u JOIN plan_state p ON p.user_id = u.id LEFT JOIN invites i ON i.email = u.invite_email
       ORDER BY u.created_at LIMIT 200`).bind(env.ADMIN_SUB ?? ''),
-    env.DB.prepare(`SELECT user_id, kind, day FROM events WHERE kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled') ORDER BY id`),
+    env.DB.prepare(`SELECT user_id, kind, day FROM events INDEXED BY events_standing WHERE kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled') ORDER BY id`),
     env.DB.prepare(`SELECT i.email, i.revoked_at, EXISTS (SELECT 1 FROM users WHERE invite_email = i.email) AS used FROM invites i ORDER BY i.created_at DESC LIMIT 500`),
     env.DB.prepare('SELECT text FROM announcements WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1'),
     env.DB.prepare('SELECT version, text FROM pledge_texts ORDER BY version DESC LIMIT 1'),

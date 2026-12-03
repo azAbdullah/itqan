@@ -662,14 +662,17 @@ describe('concurrency', () => {
     expect(verdicts(w)[D]).toBe('caught_up');
   });
 
-  it('a key cannot be reused for another request, and refusals are remembered too', async () => {
+  it('a key cannot be reused for another request, and a refusal costs no write', async () => {
     const { u } = await started();
     const key = crypto.randomUUID();
+    const { w } = { w: u.world };
+    const before = w.sql('SELECT * FROM idempotency');
     expect((await u.post('/api/complete', { day: D }, { key })).body).toEqual({ error: 'not_complete' });
+    expect(w.sql('SELECT * FROM idempotency')).toEqual(before);
     await u.doAll();
-    expect((await u.post('/api/complete', { day: D }, { key })).body).toEqual({ error: 'not_complete' });
+    expect((await u.post('/api/complete', { day: D }, { key })).status).toBe(200);
+    expect((await u.post('/api/complete', { day: D }, { key })).status).toBe(200);
     expect((await u.post('/api/excuse', { day: D }, { key })).body).toEqual({ error: 'conflict' });
-    expect((await u.post('/api/complete', { day: D })).status).toBe(200);
   });
 
   it('at dhuhr, the cron coming first makes a pending complete fail', async () => {

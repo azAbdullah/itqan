@@ -107,7 +107,7 @@ export class UserState {
       q(`SELECT effective_day, config FROM configs WHERE user_id = ?1 AND effective_day >= ifnull(
            (SELECT max(effective_day) FROM configs WHERE user_id = ?1 AND effective_day <=
              (SELECT max(day) FROM days WHERE user_id = ?1)), '') ORDER BY effective_day`, userId),
-      q(`SELECT kind, day FROM events WHERE user_id = ?
+      q(`SELECT kind, day FROM events INDEXED BY events_standing WHERE user_id = ?
            AND kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled') ORDER BY id`, userId),
       q('SELECT text FROM announcements WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1'),
       q('SELECT version, text FROM pledge_texts ORDER BY version DESC LIMIT 1'),
@@ -243,8 +243,8 @@ export class UserState {
   }
 
   private async waiting(last: DayRow): Promise<Assignment> {
-    const memorized = await this.memorizedAmong(last.assignment.hifz);
-    return repeatAssignment(last.assignment, memorized);
+    // Read once however many days wait: one query a day would pass D1's limit.
+    return repeatAssignment(last.assignment, await this.allMemorized());
   }
 
   /** A missed day repeats, and so does one that the admin stopped while it was open. */
@@ -338,8 +338,10 @@ export class UserState {
     this.newImport = { id: crypto.randomUUID(), source, fingerprint, at: now, rows };
   }
 
-  changeConfig(config: Config, now: number, cityInterval: number): void {
+  async changeConfig(config: Config, now: number, cityInterval: number): Promise<void> {
     const latest = this.configs[this.configs.length - 1]!.config;
+    if ((Object.keys(config) as (keyof Config)[]).every((k) => config[k] === latest[k])) return;
+    await this.limitChanges('config', now);
     if (config.cityId !== latest.cityId) {
       if (this.plan.city_changed_at !== null && now - this.plan.city_changed_at < cityInterval) throw new HttpError('conflict');
       this.plan.city_changed_at = now;
@@ -351,6 +353,14 @@ export class UserState {
     if (pending) pending.config = config;
     else this.configs.push({ effective, config });
     this.record(now, 'config', effective, { config });
+  }
+
+  /** Writes are a shared daily quota, so what can be changed back and forth is bounded. */
+  private async limitChanges(kind: EventKind, now: number): Promise<void> {
+    const row = await this.db.prepare(`SELECT count(*) AS n FROM
+        (SELECT kind, at FROM events WHERE user_id = ? ORDER BY id DESC LIMIT 60) WHERE kind = ? AND at > ?`)
+      .bind(this.userId, kind, now - 86_400_000).first<{ n: number }>();
+    if (row!.n >= 10) throw new HttpError('rate_limited');
   }
 
   // --- the chosen surah or juz ---
@@ -372,11 +382,13 @@ export class UserState {
     const text = JSON.stringify(focus);
     if (text === JSON.stringify(this.focusNow())) {
       if (this.plan.next_focus === null) return;
+      await this.limitChanges('focus_asked', now);
       this.plan.next_focus = null;
     } else {
       if (!this.canChangeFocus()) throw new HttpError('focus_locked');
       if (focus && await this.countLeft(focus) === 0) throw new HttpError('bad_request');
       if (this.plan.next_focus === JSON.stringify({ focus })) return;
+      await this.limitChanges('focus_asked', now);
       this.plan.next_focus = JSON.stringify({ focus });
     }
     this.record(now, 'focus_asked', this.last?.day ?? this.programDay(now), { focus });

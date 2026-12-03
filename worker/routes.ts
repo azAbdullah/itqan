@@ -27,7 +27,7 @@ interface Endpoint extends Route {
 export const ENDPOINTS: Endpoint[] = [
   { method: 'GET', path: '/api/me', states: EVERYONE },
   { method: 'GET', path: '/api/log', states: READERS, query: ['before'], handle: log },
-  { method: 'GET', path: '/api/export', states: EVERYONE, handle: exportAll },
+  { method: 'GET', path: '/api/export', states: EVERYONE, limit: 'export', handle: exportAll },
   {
     method: 'POST', path: '/api/setup', states: ['setup'], fields: ['config', 'prior'], keyed: true,
     action: (s, b, now) => s.setup(parseConfig(b.config), parsePrior(b.prior), now),
@@ -110,8 +110,8 @@ async function run(env: Env, deps: Deps, endpoint: Endpoint, { session, body, ke
       response = JSON.stringify({ error: e.code });
     }
     try {
-      if (endpoint.action) await state.commit({ key, hash, status, response, at: now });
-      else if (state.changed) await state.commit();
+      // What changed nothing writes nothing: repeating it is harmless and costs no quota.
+      if (state.changed) await state.commit(endpoint.action && status === 200 ? { key, hash, status, response, at: now } : undefined);
       return reply(response, status, csrf);
     } catch (e) {
       if (!isRetryable(e)) throw e;
@@ -227,7 +227,8 @@ async function log(env: Env, { session }: Authorized, url: URL): Promise<Respons
   const [days, cancelled] = await env.DB.batch<DayRecord>([
     env.DB.prepare('SELECT * FROM days WHERE user_id = ? AND verdict IS NOT NULL AND day < ? ORDER BY day DESC LIMIT ?')
       .bind(session.user.id, before, LOG_PAGE + 1),
-    env.DB.prepare(`SELECT day FROM events WHERE user_id = ? AND kind = 'miss_cancelled'`).bind(session.user.id),
+    env.DB.prepare(`SELECT day FROM events INDEXED BY events_standing WHERE user_id = ? AND kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled')
+        AND kind = 'miss_cancelled'`).bind(session.user.id),
   ]);
   const gone = new Set(cancelled!.results.map((r) => r.day));
   const page: LogDay[] = days!.results.slice(0, LOG_PAGE).map((r) => {

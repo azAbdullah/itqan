@@ -94,10 +94,10 @@ describe('one user cannot reach another', () => {
       // A's id anywhere is refused, and without it B acts on B alone.
       for (const id of ['userId', 'user_id', 'sub', 'email']) {
         // Naming a target is part of the admin routes, which refuse anyone else.
-        expect((await b.call(m, p, { ...body, [id]: a.id })).body).toEqual({ error: id in body ? 'forbidden' : 'bad_request' });
+        expect((await b.call(m, p, { ...body, [id]: a.id })).body).toEqual({ error: id in body || /^\/api\/(admin|import)/.test(p) ? 'forbidden' : 'bad_request' });
       }
       await b.call(m, p, body);
-      expect((await b.call(m, `${p}?userId=${a.id}`, body)).status).toBe(400);
+      expect((await b.call(m, `${p}?userId=${a.id}`, body)).status).toBe(/^.api.(admin|import)/.test(p) ? 403 : 400);
     }
     // A's idempotency key means nothing to B.
     expect(JSON.stringify((await b.post('/api/excuse', { day: D }, { key })).body)).not.toContain('alpha');
@@ -361,6 +361,71 @@ describe('revoked', () => {
     const v = await w.login('a'), day = (await v.me()).today!.day;
     w.now = boundsOf(addDays(day, 1), place).dhuhr;
     expect((await v.me()).misses).toEqual([addDays(day, 1)]);
+  });
+});
+
+describe('the shared quota', () => {
+  it('an unchanged config writes nothing, and changes are bounded', async () => {
+    const { w, u } = await ready();
+    const before = dump(w);
+    for (let i = 0; i < 20; i++) expect((await u.post('/api/config', CONFIG)).status).toBe(200);
+    expect(dump(w)).toEqual(before);
+    const codes: number[] = [];
+    for (let i = 0; i < 12; i++) codes.push((await u.post('/api/config', { ...CONFIG, fajrAdjust: i + 1 })).status);
+    expect(codes).toEqual([...Array(10).fill(200), 429, 429]);
+    w.now += 25 * HOUR;
+    expect((await u.post('/api/config', { ...CONFIG, fajrAdjust: 20 })).status).toBe(200);
+  });
+  it('switching the surah choice is bounded too', async () => {
+    const { w, u } = await ready();
+    const codes: number[] = [];
+    for (let i = 0; i < 12; i++) codes.push((await u.post('/api/focus', { focus: { kind: 'surah', number: 60 + i } })).status);
+    expect(codes.slice(9)).toEqual([200, 429, 429]);
+    expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'focus_asked'`)[0].n).toBe(10);
+  });
+  it('repeating a recorded action writes nothing', async () => {
+    const { w, u } = await ready();
+    await u.post('/api/done', { day: D, wird: 'review' });
+    const before = dump(w);
+    for (let i = 0; i < 5; i++) await u.post('/api/done', { day: D, wird: 'review' });
+    expect(dump(w)).toEqual(before);
+  });
+  it('limits exports', async () => {
+    const { u } = await ready();
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push((await u.get('/api/export')).status);
+    expect(codes).toEqual([200, 200, 200, 429]);
+  });
+  it('reads the standing through its small index', async () => {
+    const { w } = await ready();
+    for (const sql of [`SELECT kind, day FROM events INDEXED BY events_standing WHERE user_id = 'x' AND kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled') ORDER BY id`,
+      `SELECT user_id, kind, day FROM events INDEXED BY events_standing WHERE kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled') ORDER BY id`]) {
+      expect(JSON.stringify(w.sql(`EXPLAIN QUERY PLAN ${sql}`))).toContain('events_standing');
+    }
+  });
+  it('a long revocation settles in one request, and cannot block the cron', async () => {
+    const { w, u } = await ready();
+    w.revoke('a@x.test');
+    w.now += 58 * 24 * HOUR;
+    w.restore('a@x.test');
+    const v = await w.login('a');
+    w.db.statements = 0;
+    expect((await v.me()).state).toBe('active');
+    expect(w.db.statements).toBeLessThanOrEqual(45);
+    void u;
+  });
+  it('a run that dies on one account moves on to the others', async () => {
+    const { w, u } = await ready();
+    w.sql('UPDATE plan_state SET next_due = 1 WHERE user_id = ?', u.id);
+    w.sql(`UPDATE plan_state SET cycle = '[]' WHERE user_id = ?`, u.id);
+    w.db.beforeBatch = async () => { throw new Error('killed'); };
+    await w.cron().catch(() => {});
+    w.db.beforeBatch = null;
+    expect(w.sql('SELECT next_due FROM plan_state WHERE user_id = ?', u.id)[0].next_due).toBeGreaterThan(w.now);
+  });
+  it('refuses a non-admin import before reading its body', async () => {
+    const { u } = await ready();
+    expect((await u.call('POST', '/api/import', undefined, { raw: '{not json' })).body).toEqual({ error: 'forbidden' });
   });
 });
 
