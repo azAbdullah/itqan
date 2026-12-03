@@ -101,7 +101,7 @@ export function App() {
       {tab && <TopBar key={screen.name} name={screen.name} inner={['settings', 'admin', 'excuses', 'day'].includes(screen.name)} />}
       <main id="main" tabIndex={-1} class={tab ? 'with-nav' : ''}>
         {me && <Banners />}
-        {body()}
+        <div class="screen" key={screen.name === 'day' ? `day:${screen.day}` : screen.name}>{body()}</div>
       </main>
       {tab && (
         <nav class="tabs" aria-label="الأقسام">

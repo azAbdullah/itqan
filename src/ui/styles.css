@@ -133,7 +133,6 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .tabs { position: sticky; inset-block-end: 0; z-index: 3; display: flex; }
 .tabs a:focus-visible { outline-offset: -4px; }
 @media (max-height: 420px) { .tabs, .jump { position: static; } .tap { min-height: 64px; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (forced-colors: active) { .choice:has(:checked), .mark:has(:checked) { outline: 2px solid Highlight; } }
 textarea { width: 100%; min-height: 96px; padding: 12px; font: inherit; color: inherit; background: transparent; border: 2px solid currentColor; border-radius: 12px; box-sizing: border-box; }
 
@@ -259,3 +258,30 @@ main.with-nav { padding-block-start: .4rem; }
 main.with-nav > .banners:has(> [role="status"]:only-child:empty) { display: none; }
 .pair dt { font-size: .85rem; }
 .dial .gold { color: var(--ink); }
+
+/* Motion: short, and none of it for whoever asked their device for less. */
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+@keyframes pop-in { from { opacity: 0; transform: scale(.94); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes tick { 0% { transform: scale(.7); } 60% { transform: scale(1.18); } }
+@keyframes ready { 50% { box-shadow: 0 0 0 6px var(--shade), 0 0 18px var(--confirm); } }
+.screen { animation: rise .28s cubic-bezier(.2, .8, .3, 1); }
+.steps > .step { animation: rise .32s cubic-bezier(.2, .8, .3, 1) backwards; }
+.steps > .step:nth-child(2) { animation-delay: .03s; } .steps > .step:nth-child(3) { animation-delay: .06s; } .steps > .step:nth-child(4) { animation-delay: .09s; }
+.steps > .step:nth-child(5) { animation-delay: .12s; } .steps > .step:nth-child(6) { animation-delay: .15s; } .steps > .step:nth-child(n+7) { animation-delay: .18s; }
+.note { animation: rise .25s ease-out; }
+dialog[open] { animation: pop-in .2s ease-out; }
+dialog.sheet[open] { animation: sheet-up .32s cubic-bezier(.2, .85, .3, 1); }
+dialog[open]::backdrop { animation: fade .25s ease-out; }
+.box input:checked, .mark input:checked { animation: tick .25s ease-out; }
+.complete.ready .b-main { animation: ready 1.8s ease-in-out 3; }
+.result .verdict { animation: tick .4s ease-out; }
+.btn, .pill, .tile, .round, .chip, .dial, .step-open, .tabs a, .tabs button, .segments button { transition: transform .12s ease-out, background-color .2s, border-color .2s, color .2s, opacity .2s; }
+.btn:active:not(:disabled), .pill:active, .tile:active, .chip:active, .tabs a:active, .tabs button:active { transform: scale(.96); }
+.dial:active:not(:disabled) { transform: scale(.95); }
+.round:active:not(:disabled) { transform: scale(.88); }
+button.step-open:active { transform: scale(.985); }
+body, .card, .inset, .step-body, .step-n, .disc, .topbar, .tabs { transition: background-color .3s, border-color .3s, color .3s; }
+.big { transition: color .2s; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
