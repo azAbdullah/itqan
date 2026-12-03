@@ -56,7 +56,7 @@ export interface AdminOverview {
   actions: { at: number; action: string; target: string | null; reason: string }[];
 }
 
-/** After a long suspension: rabt and review only, before `until`. */
+/** After a long suspension hifz is paused before `until`; it can be doubled once. */
 export interface RestState { until: Day; daysLeft: number; canExtend: boolean }
 
 export interface FocusState {
@@ -92,7 +92,7 @@ export type LogVerdict = 'done' | 'caught_up' | 'excused' | 'missed' | 'suspende
 export interface LogDay {
   day: Day; verdict: LogVerdict; cancelledMiss: boolean; isRepeat: boolean;
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
-  doneAt: Partial<Record<WirdKind, number>>; excuseAt: number | null; completedAt: number | null;
+  doneAt: Partial<Record<WirdKind, number>>; excuseAt: number | null; excuseReason: string | null; completedAt: number | null;
 }
 
 export type ErrorCode = 'unauthenticated' | 'not_invited' | 'forbidden' | 'bad_request'
@@ -104,7 +104,7 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/setup    {config, prior}   -> Me (once)
  * POST   /api/config   Config            -> Me (from the next program day)
  * POST   /api/done     {day, wird}       -> Me (day must be the open one, else closed)
- * POST   /api/excuse   {day}             -> Me (marks hifz excused; does not close the day)
+ * POST   /api/excuse   {day, reason}     -> Me (marks hifz excused; does not close the day)
  * POST   /api/complete {day}             -> Me (the only call that closes a day)
  * POST   /api/focus    {focus}          -> Me (from the next fresh day; null is page order)
  * POST   /api/rest     {extend: true}   -> Me (seven more days without hifz)
@@ -125,7 +125,7 @@ export interface ApiError { error: ErrorCode }
  * missed at dhuhr. After a catch-up, today in the reply is the new day.
  */
 export interface DoneBody { day: Day; wird: WirdKind }
-export interface ExcuseBody { day: Day }
+export interface ExcuseBody { day: Day; reason: string }
 export interface CompleteBody { day: Day }
 export interface ImportBody { config: Config; source: string; rows: LegacyRow[] }
 export interface FocusBody { focus: Focus | null }

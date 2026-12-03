@@ -13,7 +13,7 @@ const D = '2026-12-02', place = placeOf(CONFIG as Config);
 const LOCAL = { APP_ORIGIN: 'http://localhost:8787', DEV_LOGIN: 'allow-localhost' };
 const WRITES: [string, string, object][] = [
   ['POST', '/api/setup', { config: CONFIG, prior: [] }], ['POST', '/api/config', CONFIG],
-  ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D }],
+  ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D, reason: 'سفر' }],
   ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }], ['POST', '/api/rest', { extend: true }],
   ['POST', '/api/admin/invite', { email: 'z@x.test', action: 'add', reason: 'r' }], ['POST', '/api/admin/user', { userId: 'x', action: 'suspend', reason: 'r' }],
   ['POST', '/api/admin/cancel', { userId: 'x', day: D, reason: 'r' }], ['POST', '/api/admin/publish', { kind: 'hijri', value: 0, reason: 'r' }],
@@ -87,7 +87,7 @@ describe('one user cannot reach another', () => {
     await b.setup(CONFIG, []);
     await a.doAll();
     const key = randomUUID();
-    await a.post('/api/excuse', { day: D }, { key });
+    await a.post('/api/excuse', { day: D, reason: 'سفر' }, { key });
     const before = dump(w, a.id);
 
     for (const [m, p, body] of WRITES) {
@@ -100,7 +100,7 @@ describe('one user cannot reach another', () => {
       expect((await b.call(m, `${p}?userId=${a.id}`, body)).status).toBe(/^.api.(admin|import)/.test(p) ? 403 : 400);
     }
     // A's idempotency key means nothing to B.
-    expect(JSON.stringify((await b.post('/api/excuse', { day: D }, { key })).body)).not.toContain('alpha');
+    expect(JSON.stringify((await b.post('/api/excuse', { day: D, reason: 'سفر' }, { key })).body)).not.toContain('alpha');
     for (const p of READS) {
       expect(JSON.stringify((await b.get(p)).body)).not.toMatch(new RegExp(`alpha|${a.id}`));
       expect((await b.get(`${p}?userId=${a.id}`)).status).toBe(400);
@@ -132,7 +132,7 @@ describe('forged input', () => {
 
   it.each([['yesterday', addDays(D, -1)], ['tomorrow', addDays(D, 1)]])('refuses to close %s', async (_n, day) => {
     const { u } = await ready();
-    for (const [p, b] of [['done', { day, wird: 'hifz' }], ['excuse', { day }], ['complete', { day }]] as const) {
+    for (const [p, b] of [['done', { day, wird: 'hifz' }], ['excuse', { day, reason: 'سفر' }], ['complete', { day }]] as const) {
       expect((await u.post(`/api/${p}`, b)).body).toEqual({ error: 'closed' });
     }
   });
@@ -162,7 +162,7 @@ describe('forged input', () => {
   it('refuses a missing or malformed idempotency key, and malformed log cursors', async () => {
     const { u } = await ready();
     for (const k of [null, '', 'x', `${randomUUID()}x`]) {
-      expect((await u.post('/api/excuse', { day: D }, { headers: { 'Idempotency-Key': k } })).body).toEqual({ error: 'bad_request' });
+      expect((await u.post('/api/excuse', { day: D, reason: 'سفر' }, { headers: { 'Idempotency-Key': k } })).body).toEqual({ error: 'bad_request' });
     }
     for (const q of ['before=x', 'before=2026-13-01', `before='--`, 'before=2026-01-01&before=2026-01-02', 'limit=9']) {
       expect((await u.get(`/api/log?${q}`)).body).toEqual({ error: 'bad_request' });

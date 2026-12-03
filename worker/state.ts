@@ -19,6 +19,7 @@ export interface DayRow {
   assignment: Assignment;
   doneAt: Partial<Record<WirdKind, number>>;
   excuseAt: number | null;
+  excuseReason: string | null;
   completedAt: number | null;
   verdict: LogVerdict | null;
   closedAt: number | null;
@@ -26,7 +27,7 @@ export interface DayRow {
 
 export interface DayRecord {
   day: Day; start_at: number | null; fajr_at: number | null; dhuhr_at: number | null; is_repeat: number;
-  assignment: string; done_at: string; excuse_at: number | null; completed_at: number | null;
+  assignment: string; done_at: string; excuse_at: number | null; excuse_reason: string | null; completed_at: number | null;
   verdict: LogVerdict | null; closed_at: number | null;
 }
 interface PlanRecord {
@@ -67,7 +68,7 @@ export function parseDay(r: DayRecord): DayRow {
     day: r.day, isRepeat: r.is_repeat === 1, assignment: JSON.parse(r.assignment), doneAt: JSON.parse(r.done_at),
     bounds: r.start_at === null || r.fajr_at === null || r.dhuhr_at === null ? null
       : { start: r.start_at, fajr: r.fajr_at, dhuhr: r.dhuhr_at },
-    excuseAt: r.excuse_at, completedAt: r.completed_at, verdict: r.verdict, closedAt: r.closed_at,
+    excuseAt: r.excuse_at, excuseReason: r.excuse_reason, completedAt: r.completed_at, verdict: r.verdict, closedAt: r.closed_at,
   };
 }
 
@@ -222,11 +223,11 @@ export class UserState {
   }
 
   private async openDay(last: DayRow | null, day: Day, now: number): Promise<DayRow> {
-    const restart = last !== null && this.plan.restart_on !== null && last.day < this.plan.restart_on;
-    const isRepeat = last !== null && !restart && this.leavesWird(last);
+    const isRepeat = last !== null && this.leavesWird(last);
     let assignment: Assignment;
     if (last && isRepeat) {
       assignment = await this.waiting(last);
+      if (this.plan.rest_until !== null && day < this.plan.rest_until) assignment = { ...assignment, hifz: [] };
     } else {
       const config = this.configOn(day);
       const memorized = await this.allMemorized();
@@ -242,7 +243,7 @@ export class UserState {
     }
     return {
       day, bounds: boundsOf(day, this.place(day)), isRepeat, assignment,
-      doneAt: {}, excuseAt: null, completedAt: null, verdict: null, closedAt: null,
+      doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, verdict: null, closedAt: null,
     };
   }
 
@@ -260,7 +261,7 @@ export class UserState {
     const isRepeat = this.leavesWird(last);
     return {
       day, bounds: null, isRepeat, assignment: isRepeat ? await this.waiting(last) : { repeat: [], rabt: [], review: [], hifz: [] },
-      doneAt: {}, excuseAt: null, completedAt: null, verdict: 'suspended', closedAt: now,
+      doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, verdict: 'suspended', closedAt: now,
     };
   }
 
@@ -480,13 +481,14 @@ export class UserState {
     this.advanceFocus(units, day, now);
   }
 
-  excuse(day: Day, now: number): void {
+  excuse(day: Day, reason: string, now: number): void {
     const row = this.openRow(day);
     if (row.excuseAt !== null) return;
     if (!canExcuse(row.assignment, this.progress(row), row.bounds!, now)) throw new HttpError('excuse_not_allowed');
     row.excuseAt = now;
+    row.excuseReason = reason;
     this.touch(row);
-    this.record(now, 'excused', day);
+    this.record(now, 'excused', day, { reason });
   }
 
   complete(day: Day, now: number): void {
@@ -513,7 +515,7 @@ export class UserState {
     const today = this.programDay(now);
     if (today >= until) return null;
     const daysLeft = daysBetween(today, until);
-    return { until, daysLeft, canExtend: daysLeft <= REST_DAYS };
+    return { until, daysLeft, canExtend: until === addDays(this.plan.restart_on ?? until, REST_DAYS) };
   }
 
   extendRest(now: number): void {
@@ -539,12 +541,10 @@ export class UserState {
     this.events.push({ type: 'reopened', day });
     this.plan.pledge_for = null;
     this.record(now, 'reopened', day);
-    if (daysBetween(since, day) < LONG_SUSPENSION_DAYS) return;
-    // The log stays; the account starts afresh with a week of rabt and review only.
+    if (daysBetween(since, day) <= LONG_SUSPENSION_DAYS) return;
+    // It continues where it stopped; only new memorization waits.
     this.plan.rest_until = addDays(day, REST_DAYS);
     this.plan.restart_on = day;
-    this.plan.cycle = null;
-    this.plan.pending_repeat = '[]';
     this.record(now, 'rest_started', day, { since, until: this.plan.rest_until });
   }
 
@@ -616,9 +616,9 @@ export class UserState {
     }
     const row = this.changedDay;
     if (row) {
-      batch.push(q(`UPDATE days SET done_at = ?, excuse_at = ?, completed_at = ?, verdict = ?, closed_at = ?
+      batch.push(q(`UPDATE days SET done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?
           WHERE user_id = ? AND day = ?`,
-        JSON.stringify(row.doneAt), row.excuseAt, row.completedAt, row.verdict, row.closedAt, id, row.day));
+        JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, id, row.day));
     }
     // One statement per table, however many rows: D1 limits the queries of one invocation.
     if (this.newDays.length) {

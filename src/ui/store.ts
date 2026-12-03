@@ -14,7 +14,8 @@ export type Write =
   | { type: 'setup'; config: Config; prior: PriorRange[] }
   | { type: 'config'; config: Config }
   | { type: 'done'; day: Day; wird: WirdKind }
-  | { type: 'excuse' | 'complete'; day: Day }
+  | { type: 'excuse'; day: Day; reason: string }
+  | { type: 'complete'; day: Day }
   | { type: 'focus'; focus: Focus | null }
   | { type: 'rest' }
   | { type: 'pledge'; version: number };
@@ -50,7 +51,7 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'setup': return post('/api/setup', { config: w.config, prior: w.prior });
     case 'config': return post('/api/config', w.config);
     case 'done': return post('/api/done', { day: w.day, wird: w.wird });
-    case 'excuse': return post('/api/excuse', { day: w.day });
+    case 'excuse': return post('/api/excuse', { day: w.day, reason: w.reason });
     case 'complete': return post('/api/complete', { day: w.day });
     case 'focus': return post('/api/focus', { focus: w.focus });
     case 'rest': return post('/api/rest', { extend: true });

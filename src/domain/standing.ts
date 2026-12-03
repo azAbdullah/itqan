@@ -2,8 +2,8 @@ import type { Day } from './dates';
 
 export const MONTHLY_CHANCES = 4;
 export const CHANCES_AFTER_PLEDGE = 2;
-/** A suspension this long ends with REST_DAYS of rabt and review only. */
-export const LONG_SUSPENSION_DAYS = 14;
+/** A longer suspension continues where it stopped, with hifz paused for REST_DAYS, or twice that. */
+export const LONG_SUSPENSION_DAYS = 7;
 export const REST_DAYS = 7;
 
 export type StandingEvent =

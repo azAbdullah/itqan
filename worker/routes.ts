@@ -50,8 +50,8 @@ export const ENDPOINTS: Endpoint[] = [
     action: (s, b, now) => s.done(parseDayField(b.day), parseWird(b.wird), now),
   },
   {
-    method: 'POST', path: '/api/excuse', states: ['active'], fields: ['day'], keyed: true,
-    action: (s, b, now) => s.excuse(parseDayField(b.day), now),
+    method: 'POST', path: '/api/excuse', states: ['active'], fields: ['day', 'reason'], keyed: true,
+    action: (s, b, now) => s.excuse(parseDayField(b.day), parseReason(b.reason), now),
   },
   {
     method: 'POST', path: '/api/complete', states: ['active'], fields: ['day'], keyed: true,
@@ -177,6 +177,13 @@ function parseRange(value: unknown): PriorRange {
   return { fromPage, toPage: integer(range.toPage, fromPage, PAGES) };
 }
 
+function parseReason(value: unknown): string {
+  if (typeof value !== 'string') throw new HttpError('bad_request');
+  const reason = value.replace(/\s+/g, ' ').trim();
+  if (reason.length < 1 || reason.length > 300) throw new HttpError('bad_request');
+  return reason;
+}
+
 function parseSource(value: unknown): string {
   if (typeof value !== 'string' || !/^[\p{L}\p{N} ._-]{1,60}$/u.test(value)) throw new HttpError('bad_request');
   return value;
@@ -242,7 +249,7 @@ async function log(env: Env, { session }: Authorized, url: URL): Promise<Respons
     const d = parseDay(r);
     return {
       day: d.day, verdict: d.verdict as LogVerdict, cancelledMiss: d.verdict === 'missed' && gone.has(d.day),
-      isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, excuseAt: d.excuseAt, completedAt: d.completedAt,
+      isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, excuseAt: d.excuseAt, excuseReason: d.excuseReason, completedAt: d.completedAt,
     };
   });
   return json({ days: page, next: days!.results.length > LOG_PAGE ? page[page.length - 1]!.day : null });
@@ -260,7 +267,7 @@ async function exportAll(env: Env, { session }: Authorized, _url: URL, now: numb
       `'unit', unit, 'onDay', on_day`)],
     ['days', list('SELECT *, day AS cursor FROM days WHERE user_id = ?1 AND day > ?2 ORDER BY day LIMIT ?3',
       `'day', day, 'start', start_at, 'fajr', fajr_at, 'dhuhr', dhuhr_at, 'isRepeat', is_repeat, 'assignment', json(assignment),
-       'doneAt', json(done_at), 'excuseAt', excuse_at, 'completedAt', completed_at, 'verdict', verdict, 'closedAt', closed_at`)],
+       'doneAt', json(done_at), 'excuseAt', excuse_at, 'excuseReason', excuse_reason, 'completedAt', completed_at, 'verdict', verdict, 'closedAt', closed_at`)],
     ['events', list('SELECT *, id AS cursor FROM events WHERE user_id = ?1 AND id > CAST(?2 AS INTEGER) ORDER BY id LIMIT ?3 * 5',
       `'at', at, 'kind', kind, 'day', day, 'data', json(data)`)],
     ['imports', list('SELECT *, id AS cursor FROM imports WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3',

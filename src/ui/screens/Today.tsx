@@ -3,7 +3,7 @@ import { surahsOn } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
 import type { ReviewItem } from '../../domain/wird';
 import type { LogVerdict, Me, Today as TodayData } from '../../shared/api';
-import { Button, Dialog, Icon, Note, Title, useApp, Verdict } from '../components';
+import { Button, Dialog, Field, Icon, Note, Title, useApp, Verdict } from '../components';
 import { boundaryDelay, deadline } from '../lib/clock';
 import { addCount, draftKey, HIFZ_STEPS, loadDraft, markKey, stepKey, TARGET, toggleCheck, type Draft } from '../lib/drafts';
 import { amount, asItems, dateTime, dayName, duration, formatRanges, groupPages, num, pageKey, pageLabel, time } from '../lib/format';
@@ -191,15 +191,15 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
   );
 }
 
-/** After a long suspension: rabt and review only, for a week that can be extended. */
+/** After a long suspension: it continues where it stopped, with hifz paused. */
 function RestCard({ me }: { me: Me }) {
   const { store, s } = useApp();
   const rest = me.rest!;
   return (
     <Note tone="plain" icon="redo">
-      <strong>فترة ربط ومراجعة بلا حفظ جديد، بقي {num(rest.daysLeft)} {rest.daysLeft === 1 ? 'يوم' : rest.daysLeft <= 10 && rest.daysLeft > 2 ? 'أيام' : 'يومًا'}.</strong>
-      <p>لأن الحساب بقي موقوفًا أسبوعين أو أكثر. سجلك ومحفوظك محفوظان، ويعود الحفظ {dayName(rest.until)}. الربط والمراجعة و«إتمام» مطلوبة كل يوم.</p>
-      {rest.canExtend && <Button busy={s.busy === 'rest'} disabled={!store.canWrite} onClick={() => void store.write({ type: 'rest' })}>أحتاج أسبوعًا إضافيًا</Button>}
+      <strong>الحفظ الجديد متوقف مؤقتًا، بقي {num(rest.daysLeft)} {rest.daysLeft === 1 ? 'يوم' : rest.daysLeft <= 10 && rest.daysLeft > 2 ? 'أيام' : 'يومًا'}.</strong>
+      <p>لأن الحساب بقي موقوفًا أكثر من أسبوع. تكمل من مكانك بالربط والمراجعة، و«إتمام» مطلوب كل يوم. يعود الحفظ {dayName(rest.until)}.</p>
+      {rest.canExtend && <Button busy={s.busy === 'rest'} disabled={!store.canWrite} onClick={() => void store.write({ type: 'rest' })}>اجعلها أسبوعين</Button>}
     </Note>
   );
 }
@@ -225,6 +225,7 @@ function Result({ day, verdict, nextFajr }: { day: string; verdict: LogVerdict |
 function Complete({ today, remaining }: { today: TodayData; remaining: WirdKind[] }) {
   const { store, s } = useApp();
   const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState('');
   const ready = today.canComplete, allDone = remaining.length === 0;
   return (
     <>
@@ -239,8 +240,9 @@ function Complete({ today, remaining }: { today: TodayData; remaining: WirdKind[
         <Dialog title="تسجيل عذر عن الحفظ؟" onClose={() => setAsking(false)}>
           <p>يُسجّل في سجلك ولا يُحذف، ويُرحّل الوجه إلى ورد الحفظ التالي، ولا يُحسب عليك تفريط بسبب الحفظ.</p>
           <p><strong>أكمل بقية أورادك واضغط «إتمام» في مهلة اليوم المعتادة.</strong></p>
+          <Field label="سبب العذر" hint="يُحفظ في سجلك، ولا يظهر في لوحة الأدمن.">{(p) => <textarea {...p} rows={2} maxLength={300} value={reason} onInput={(e) => setReason(e.currentTarget.value)} />}</Field>
           <div class="row">
-            <Button kind="main" disabled={!store.canWrite || !today.canExcuse} onClick={() => { setAsking(false); void store.write({ type: 'excuse', day: today.day }); }}>نعم، سجّل العذر</Button>
+            <Button kind="main" disabled={!store.canWrite || !today.canExcuse || !reason.trim()} onClick={() => { setAsking(false); void store.write({ type: 'excuse', day: today.day, reason: reason.trim() }); }}>نعم، سجّل العذر</Button>
             <Button onClick={() => setAsking(false)}>رجوع</Button>
           </div>
         </Dialog>

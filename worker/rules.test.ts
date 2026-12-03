@@ -37,7 +37,7 @@ describe('setup and opening', () => {
 
   it('refuses daily actions before setup', async () => {
     const w = new World(), u = await w.user('a');
-    for (const [path, body] of [['done', { day: D, wird: 'hifz' }], ['excuse', { day: D }], ['complete', { day: D }], ['config', CONFIG], ['pledge', { version: 1 }]] as const) {
+    for (const [path, body] of [['done', { day: D, wird: 'hifz' }], ['excuse', { day: D, reason: 'سفر' }], ['complete', { day: D }], ['config', CONFIG], ['pledge', { version: 1 }]] as const) {
       expect((await u.post(`/api/${path}`, body)).status).toBe(400);
     }
   });
@@ -162,26 +162,28 @@ describe('a long suspension', () => {
     const finish = async () => { const t = (await u.me()).today!; await u.doAll(); await u.post('/api/complete', { day: t.day }); w.now = bounds(t.day).fajr + 1; };
     return { w, u, day, log, finish };
   }
-  it('under two weeks continues where it stopped', async () => {
-    const { u } = await stopped(13);
+  it('within a week continues where it stopped', async () => {
+    const { u } = await stopped(7);
     expect(await u.me()).toMatchObject({ rest: null, today: { isRepeat: true, hifz: [43, 44] } });
   });
-  it('from two weeks on, gives a week of rabt and review only, with the log kept', async () => {
-    const { w, u, day, log, finish } = await stopped(14);
+  it('longer than a week continues where it stopped, with hifz paused for a week', async () => {
+    const { w, u, day, log, finish } = await stopped(8);
+    const stoppedAt = (await u.get('/api/log')).body.days.find((d: { rabt: number[]; review: object[] }) => d.review.length > 0);
     const me = await u.me();
     expect(me).toMatchObject({ state: 'active', memorizedUnits: 42, rest: { until: addDays(day, 7), daysLeft: 7, canExtend: true } });
-    expect(me.today).toMatchObject({ day, isRepeat: false, hifz: [], repeat: [], rabt: [41, 42], canExcuse: false });
+    expect(me.today).toMatchObject({ day, isRepeat: true, hifz: [], canExcuse: false, review: stoppedAt.review, rabt: stoppedAt.rabt });
     expect((await u.get('/api/log')).body.days.length).toBeGreaterThanOrEqual(log);
     for (let i = 0; i < 7; i++) { expect((await u.me()).today!.hifz).toEqual([]); await finish(); }
     expect(await u.me()).toMatchObject({ rest: null, today: { hifz: [43, 44] } });
     expect(w.sql(`SELECT kind FROM events WHERE kind LIKE 'rest%'`)).toEqual([{ kind: 'rest_started' }]);
   });
-  it('can be extended, a week at a time', async () => {
-    const { u, day, finish } = await stopped(20);
-    expect((await u.post('/api/rest', { extend: true })).body.rest).toEqual({ until: addDays(day, 14), daysLeft: 14, canExtend: false });
+  it('can be made two weeks, once, at any moment of the first', async () => {
+    const { u, day, finish } = await stopped(10);
+    for (let i = 0; i < 3; i++) await finish();
+    expect((await u.post('/api/rest', { extend: true })).body.rest).toEqual({ until: addDays(day, 14), daysLeft: 11, canExtend: false });
     expect((await u.post('/api/rest', { extend: true })).body).toEqual({ error: 'conflict' });
-    for (let i = 0; i < 7; i++) await finish();
-    expect((await u.post('/api/rest', { extend: true })).body.rest.daysLeft).toBe(14);
+    for (let i = 0; i < 11; i++) { expect((await u.me()).today!.hifz).toEqual([]); await finish(); }
+    expect((await u.me()).today!.hifz).toEqual([43, 44]);
   });
   it('still counts misses', async () => {
     const { w, u, day } = await stopped(15);
@@ -313,7 +315,7 @@ describe('surah commitment', () => {
     await choose(MULK); await next();
     let day = (await u.me()).today!.day;
     for (const wird of ['repeat', 'rabt', 'review']) await u.post('/api/done', { day, wird });
-    expect((await u.post('/api/excuse', { day })).status).toBe(200);
+    expect((await u.post('/api/excuse', { day, reason: 'سفر' })).status).toBe(200);
     await u.post('/api/complete', { day });
     w.now = bounds(day).fajr + 1;
     expect((await u.me()).today!.hifz).toEqual([1123, 1124]);
@@ -389,12 +391,12 @@ describe('day rule', () => {
 
   it('an excuse covers hifz only, at any time, and does not close the day', async () => {
     const { w, u } = await started();
-    const r = await u.post('/api/excuse', { day: D });
+    const r = await u.post('/api/excuse', { day: D, reason: 'سفر' });
     expect(r.body.today).toMatchObject({ day: D, verdict: 'open', canComplete: false, canExcuse: false, excuseAt: w.now });
     expect((await u.post('/api/complete', { day: D })).body).toEqual({ error: 'not_complete' });
     await u.doAll(false);
     expect((await u.me()).today!.canComplete).toBe(true);
-    expect((await u.post('/api/excuse', { day: D })).status).toBe(200); // pressed twice: one mark
+    expect((await u.post('/api/excuse', { day: D, reason: 'سفر' })).status).toBe(200); // pressed twice: one mark
     expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'excused'`)[0].n).toBe(1);
     w.now = bounds(D).dhuhr - 1;
     const c = await u.post('/api/complete', { day: D });
@@ -402,16 +404,27 @@ describe('day rule', () => {
     expect(c.body.today).toMatchObject({ day: after(1), hifz: [1, 2], isRepeat: false });
   });
 
+  it('an excuse needs a written reason, kept in the log', async () => {
+    const { w, u } = await started();
+    for (const reason of ['', '   ', 5, null, 'x'.repeat(301)]) expect((await u.post('/api/excuse', { day: D, reason })).body).toEqual({ error: 'bad_request' });
+    expect((await u.post('/api/excuse', { day: D })).body).toEqual({ error: 'bad_request' });
+    expect((await u.post('/api/excuse', { day: D, reason: '  مرض <b>شديد</b>\n اليوم ' })).status).toBe(200);
+    await u.doAll(false);
+    await u.post('/api/complete', { day: D });
+    expect((await u.get('/api/log')).body.days[0]).toMatchObject({ verdict: 'excused', excuseReason: 'مرض <b>شديد</b> اليوم' });
+    expect((await u.get('/api/export')).body.days[0].excuseReason).toBe('مرض <b>شديد</b> اليوم');
+    void w;
+  });
   it('an excuse is refused once hifz is recorded', async () => {
     const { u } = await started();
     await u.post('/api/done', { day: D, wird: 'hifz' });
-    expect((await u.post('/api/excuse', { day: D })).body).toEqual({ error: 'excuse_not_allowed' });
+    expect((await u.post('/api/excuse', { day: D, reason: 'سفر' })).body).toEqual({ error: 'excuse_not_allowed' });
   });
 
   it('an excuse without pressing complete is still a miss', async () => {
     const { w, u } = await started();
     await u.doAll(false);
-    await u.post('/api/excuse', { day: D });
+    await u.post('/api/excuse', { day: D, reason: 'سفر' });
     w.now = bounds(D).dhuhr;
     await u.me();
     expect(verdicts(w)[D]).toBe('missed');
@@ -520,7 +533,7 @@ describe('absence and suspension', () => {
     const { w, u } = await started();
     w.now = bounds(after(5)).dhuhr;
     const day = after(6);
-    for (const [path, body] of [['done', { day, wird: 'hifz' }], ['excuse', { day }], ['complete', { day }], ['config', CONFIG], ['setup', { config: CONFIG, prior: [] }]] as const) {
+    for (const [path, body] of [['done', { day, wird: 'hifz' }], ['excuse', { day, reason: 'سفر' }], ['complete', { day }], ['config', CONFIG], ['setup', { config: CONFIG, prior: [] }]] as const) {
       expect([path, (await u.post(`/api/${path}`, body)).body]).toEqual([path, { error: 'suspended' }]);
     }
     for (const path of ['/api/me', '/api/log', '/api/export']) expect((await u.get(path)).status).toBe(200);
@@ -722,7 +735,7 @@ describe('concurrency', () => {
     await u.doAll();
     expect((await u.post('/api/complete', { day: D }, { key })).status).toBe(200);
     expect((await u.post('/api/complete', { day: D }, { key })).status).toBe(200);
-    expect((await u.post('/api/excuse', { day: D }, { key })).body).toEqual({ error: 'conflict' });
+    expect((await u.post('/api/excuse', { day: D, reason: 'سفر' }, { key })).body).toEqual({ error: 'conflict' });
   });
 
   it('at dhuhr, the cron coming first makes a pending complete fail', async () => {
@@ -855,7 +868,7 @@ describe('log and export', () => {
     } while (next);
     expect(seen).toEqual([...Array(50)].map((_, i) => after(49 - i)));
     const first = (await u.get('/api/log')).body.days[0];
-    expect(Object.keys(first).sort()).toEqual(['cancelledMiss', 'completedAt', 'day', 'doneAt', 'excuseAt', 'hifz', 'isRepeat', 'rabt', 'repeat', 'review', 'verdict']);
+    expect(Object.keys(first).sort()).toEqual(['cancelledMiss', 'completedAt', 'day', 'doneAt', 'excuseAt', 'excuseReason', 'hifz', 'isRepeat', 'rabt', 'repeat', 'review', 'verdict']);
   });
 
   it('exports everything, across pages', async () => {

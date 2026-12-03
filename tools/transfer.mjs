@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 const TABLES = {
   configs: ['effective_day', 'config', 'created_at'],
-  days: ['day', 'start_at', 'fajr_at', 'dhuhr_at', 'is_repeat', 'assignment', 'done_at', 'excuse_at', 'completed_at', 'verdict', 'closed_at'],
+  days: ['day', 'start_at', 'fajr_at', 'dhuhr_at', 'is_repeat', 'assignment', 'done_at', 'excuse_at', 'excuse_reason', 'completed_at', 'verdict', 'closed_at'],
   memorized: ['unit', 'on_day'],
   events: ['at', 'kind', 'day', 'data'],
   imports: ['id', 'source', 'fingerprint', 'status', 'created_at'],

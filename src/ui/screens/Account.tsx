@@ -39,7 +39,7 @@ export function Suspended({ me }: { me: Me }) {
             <p class="prewrap pledge">{me.pledge.text}</p>
             <Button kind="main" busy={s.busy === 'pledge'} disabled={!store.canWrite} onClick={() => void store.write({ type: 'pledge', version: me.pledge!.version })}>أتعهد</Button>
             <p class="hint">يُسجّل التعهد على الخادم، ثم ينتظر موافقة المشرف.</p>
-            <p class="hint">سجلك محفوظ. إن بلغ التوقيف أسبوعين حتى يوم الفتح، تبدأ بأسبوع ربط ومراجعة بلا حفظ جديد.</p>
+            <p class="hint">سجلك محفوظ وتكمل من مكانك. إن زاد التوقيف على أسبوع حتى يوم الفتح، يتوقف الحفظ الجديد أسبوعًا، أو أسبوعين إن أردت.</p>
           </section>
         ) : <Note tone="plain"><p>لم يُنشر نص التعهد بعد. راجع المشرف.</p></Note>}
       {waiting && <Button disabled={s.refreshing} onClick={() => void store.refresh()}>تحديث الحالة</Button>}
