@@ -74,6 +74,23 @@ function SignOut() {
   );
 }
 
+/** The daily amount on a screen of its own; the rest of the settings is kept as it is. */
+export function Amount({ me }: { me: Me }) {
+  const { store, s } = useApp();
+  const [value, setValue] = useState<Draft>(me.config!);
+  const changed = value.dailyUnits !== me.config!.dailyUnits;
+  return (
+    <>
+      <Title>تغيير المقدار</Title>
+      <section class="card">
+        <AmountField value={value} errors={{}} onChange={(p) => setValue((v) => ({ ...v, ...p }))} />
+        <p class="hint">يسري من يوم البرنامج التالي، ولا يغيّر ورد اليوم.</p>
+        <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite || !changed} onClick={() => void store.write({ type: 'config', config: toConfig(value) })}>تعديل</Button>
+      </section>
+    </>
+  );
+}
+
 export const AccountTools = () => <><Export /><SignOut /></>;
 
 export function Settings({ me }: { me: Me }) {

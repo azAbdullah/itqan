@@ -94,7 +94,7 @@ function DayCard({ d }: { d: LogDay }) {
       <a class={`card day l-${d.verdict}`} href={`#/log/${d.day}`}>
         <div class="day-head"><span class="day-name">{dayName(d.day)}</span><Verdict verdict={d.verdict} cancelled={d.cancelledMiss} /></div>
         <Cells hifz={text(d.hifz)} repeat={text(d.repeat)} rabt={text(d.rabt)} review={d.review.length ? formatRanges(d.review).text : null} />
-        <span class="hint">{[d.completedAt !== null && `الإتمام ${time(d.completedAt)}`, d.excuseAt !== null && (d.excuseReason ? `العذر: ${d.excuseReason}` : 'عذر عن الحفظ'), d.isRepeat && 'إعادة', 'اضغط للتفاصيل'].filter(Boolean).join('، ')}</span>
+        <span class="hint">{[d.completedAt !== null && `الإتمام ${time(d.completedAt)}`, d.excuseAt !== null && (d.excuseReason ? `العذر: ${d.excuseReason}` : 'عذر عن الحفظ'), d.hifzTarget === 30 && 'حفظ قديم ضعيف (٣٠)', d.isRepeat && 'إعادة', 'اضغط للتفاصيل'].filter(Boolean).join('، ')}</span>
       </a>
     </li>
   );

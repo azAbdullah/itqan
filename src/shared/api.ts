@@ -31,6 +31,8 @@ export interface Today {
   excuseReason: string | null;
   canExcuse: boolean;
   canComplete: boolean;
+  /** Completed before its fajr and nothing opened since: it can be opened again. */
+  canUndo: boolean;
 }
 
 /** One day of another program, kept exactly as it was there. */
@@ -125,9 +127,10 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/excuse   {day, reason}     -> Me (marks hifz excused; does not close the day)
  * POST   /api/finish   {day, hifz, target} -> Me (records every wird left and closes the day in one call;
  *        hifz is false only on an excused day, target is 30 or 40 with hifz and null without)
+ * POST   /api/undo     {day}             -> Me (before fajr: the day is open again, as if complete was never pressed)
  * POST   /api/complete {day}             -> Me (the same for a day whose wirds are recorded; kept for older pages)
  * POST   /api/excuses  {from, to, kind, details} -> Me (from the open day on; lifts hifz only)
- * POST   /api/excuses/end {id}           -> Me (the days not opened yet are no longer excused)
+ * POST   /api/excuses/end {id}           -> Me (the open day and those after it are no longer excused; id "today" is an excuse without a range)
  * GET    /api/excuses                    -> {excuses: Excuse[]} (newest first)
  * GET    /api/cities                     -> the cities (public)
  * POST   /api/focus    {focus}          -> Me (from the next fresh day; null is page order)

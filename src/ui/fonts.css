@@ -1,0 +1,6 @@
+/* Amiri and Noto Sans Arabic, SIL Open Font License 1.1, served from here: the CSP allows no other host. */
+@font-face { font-family: 'Amiri'; font-weight: 400; font-display: swap; src: url('@fontsource/amiri/files/amiri-arabic-400-normal.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: 'Amiri'; font-weight: 700; font-display: swap; src: url('@fontsource/amiri/files/amiri-arabic-700-normal.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFF; }
+@font-face { font-family: 'Amiri'; font-weight: 400; font-display: swap; src: url('@fontsource/amiri/files/amiri-latin-400-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2013-2014, U+2018-201D, U+2026; }
+@font-face { font-family: 'Amiri'; font-weight: 700; font-display: swap; src: url('@fontsource/amiri/files/amiri-latin-700-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+2013-2014, U+2018-201D, U+2026; }
+@font-face { font-family: 'Noto Sans Arabic'; font-weight: 600; font-display: swap; src: url('@fontsource/noto-sans-arabic/files/noto-sans-arabic-arabic-600-normal.woff2') format('woff2'); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFF; }

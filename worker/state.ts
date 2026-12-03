@@ -38,7 +38,12 @@ interface PlanRecord {
   version: number; memorized_count: number; pending_repeat: string; cycle: string | null;
   city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
   focus: string | null; focus_started: number; focus_left: number; next_focus: string | null; half_page: number | null;
-  rest_until: Day | null; restart_on: Day | null; excuses: string;
+  rest_until: Day | null; restart_on: Day | null; excuses: string; undo: string | null;
+}
+/** The plan as it was before a day was completed. */
+interface Undo {
+  day: Day; memorized_count: number; pending_repeat: string; focus: string | null; focus_started: number;
+  focus_left: number; next_focus: string | null; half_page: number | null; units: Unit[]; nextAfter?: string | null;
 }
 export interface EventRecord { kind: string; day: Day }
 type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed' | 'suspension_started' | 'pledged'
@@ -102,6 +107,7 @@ export class UserState {
   private memorizedMap: Map<Unit, Day | null> | null = null;
   private newImport: { id: string; source: string; fingerprint: string; at: number; rows: LegacyRow[] } | null = null;
 
+  private forgotten: Unit[] = [];
   private newExcuse: Excuse | null = null;
   private newExcuseAt = 0;
   private endedExcuse: Excuse | null = null;
@@ -382,11 +388,11 @@ export class UserState {
   }
 
   /** Writes are a shared daily quota, so what can be changed back and forth is bounded. */
-  private async limitChanges(kind: EventKind, now: number): Promise<void> {
+  private async limitChanges(kind: EventKind, now: number, most = 10): Promise<void> {
     const row = await this.db.prepare(`SELECT count(*) AS n FROM
         (SELECT kind, at FROM events WHERE user_id = ? ORDER BY id DESC LIMIT 60) WHERE kind = ? AND at > ?`)
       .bind(this.userId, kind, now - 86_400_000).first<{ n: number }>();
-    if (row!.n >= 10) throw new HttpError('rate_limited');
+    if (row!.n >= most) throw new HttpError('rate_limited');
   }
 
   // --- the chosen surah or juz ---
@@ -515,13 +521,61 @@ export class UserState {
     const kinds = left.filter((k) => k !== 'hifz' || hifz);
     const doneAt = { ...row.doneAt, ...Object.fromEntries(kinds.map((k) => [k, now])) };
     if (!canComplete(row.assignment, { ...this.progress(row), doneAt }, row.bounds!, now)) throw new HttpError('not_complete');
+    const undo = this.snapshot(day);
+    const before = this.newMemorized.length;
     for (const k of kinds) await this.mark(row, k, now);
     if (withHifz) row.hifzTarget = target;
-    this.complete(day, now);
+    undo.units = this.newMemorized.slice(before).map((m) => m.unit);
+    this.complete(day, now, undo);
+  }
+
+  private snapshot(day: Day): Undo {
+    const p = this.plan;
+    return {
+      day, memorized_count: p.memorized_count, pending_repeat: p.pending_repeat, focus: p.focus, focus_started: p.focus_started,
+      focus_left: p.focus_left, next_focus: p.next_focus, half_page: p.half_page, units: [],
+    };
+  }
+
+  private canUndo(now: number): boolean {
+    const row = this.last;
+    return row !== null && row.bounds !== null && (row.verdict === 'done' || row.verdict === 'excused') && now < row.bounds.fajr &&
+      this.plan.undo !== null && (JSON.parse(this.plan.undo) as Undo).day === row.day;
+  }
+
+  /** As if complete was never pressed: what it recorded is taken back, and the day's own limits go on. */
+  async undo(day: Day, now: number): Promise<void> {
+    const row = this.last;
+    if (!row || row.day !== day || !this.canUndo(now)) throw new HttpError('closed');
+    await this.limitChanges('completed', now, 20);
+    const u = JSON.parse(this.plan.undo!) as Undo, p = this.plan;
+    // A choice made after completing is kept when the restored plan allows it.
+    const asked = p.next_focus !== (u.nextAfter ?? null) ? p.next_focus : null;
+    Object.assign(p, {
+      memorized_count: u.memorized_count, pending_repeat: u.pending_repeat, focus: u.focus, focus_started: u.focus_started,
+      focus_left: u.focus_left, next_focus: u.next_focus, half_page: u.half_page, undo: null,
+    });
+    if (asked !== null && this.canChangeFocus()) p.next_focus = asked;
+    this.forgotten = u.units;
+    for (const unit of u.units) this.memorizedMap?.delete(unit);
+    // Only what complete itself recorded; an older page may have recorded some wirds before it.
+    row.doneAt = Object.fromEntries(Object.entries(row.doneAt).filter(([, at]) => at !== row.completedAt)) as DayRow['doneAt'];
+    row.completedAt = null;
+    row.hifzTarget = null;
+    row.verdict = null;
+    row.closedAt = null;
+    this.touch(row);
+    this.record(now, 'completed', day, { undone: true });
   }
 
   /** From the open day, or the next one, to any later day; never for a closed day. */
+  private notBehind(now: number): void {
+    const last = this.last;
+    if (last && (last.verdict === null ? now >= last.bounds!.dhuhr : addDays(last.day, 1) < this.programDay(now))) throw new HttpError('conflict');
+  }
+
   async excuseRange(from: Day, to: Day, kind: ExcuseKind, details: string, now: number): Promise<void> {
+    this.notBehind(now);
     const open = this.last && this.last.verdict === null ? this.last : null;
     const first = open ? open.day : this.last ? addDays(this.last.day, 1) : this.programDay(now);
     if (to < from || from < first) throw new HttpError('bad_request');
@@ -543,16 +597,26 @@ export class UserState {
   }
 
   async endExcuse(id: string, now: number): Promise<void> {
+    this.notBehind(now);
+    const open = this.last && this.last.verdict === null && this.last.excuseAt !== null && this.last.doneAt.hifz === undefined ? this.last : null;
     const excuse = this.excuses.find((e) => e.id === id);
-    if (!excuse || excuse.endedAt !== null) throw new HttpError('conflict');
-    // The days already opened keep their excuse.
-    const kept = this.last ? this.last.day : addDays(this.programDay(now), -1);
-    const last = kept < excuse.from ? addDays(excuse.from, -1) : kept;
-    if (last >= excuse.last) throw new HttpError('conflict');
+    if (id === 'today' ? !open || this.excuses.some((e) => e.from <= open.day && open.day <= e.last) : !excuse || excuse.endedAt !== null) throw new HttpError('conflict');
+    const frees = open !== null && (!excuse || (excuse.from <= open.day && open.day <= excuse.last)) ? open : null;
+    // Closed days keep their excuse; the open one is ordinary again, hifz included.
+    const kept = frees ? addDays(frees.day, -1) : this.last ? this.last.day : addDays(this.programDay(now), -1);
+    const last = !excuse ? kept : kept < excuse.from ? addDays(excuse.from, -1) : kept;
+    if (excuse && last >= excuse.last) throw new HttpError('conflict');
     await this.limitChanges('excused', now);
-    excuse.last = last;
-    excuse.endedAt = now;
-    this.endedExcuse = excuse;
+    if (frees) {
+      frees.excuseAt = null;
+      frees.excuseReason = null;
+      this.touch(frees);
+    }
+    if (excuse) {
+      excuse.last = last;
+      excuse.endedAt = now;
+      this.endedExcuse = excuse;
+    }
     this.record(now, 'excused', this.last?.day ?? this.programDay(now), { ended: id, last });
   }
 
@@ -566,13 +630,14 @@ export class UserState {
     this.record(now, 'excused', day, { reason });
   }
 
-  complete(day: Day, now: number): void {
+  complete(day: Day, now: number, undo: Undo = this.snapshot(day)): void {
     const row = this.openRow(day);
     if (!canComplete(row.assignment, this.progress(row), row.bounds!, now)) throw new HttpError('not_complete');
     row.completedAt = now;
     const verdict = this.verdictOf(row, now);
     if (verdict !== 'done' && verdict !== 'caught_up' && verdict !== 'excused') throw new Error('bad_verdict');
     this.close(row, verdict, now);
+    this.plan.undo = JSON.stringify({ ...undo, nextAfter: this.plan.next_focus } satisfies Undo);
     this.record(now, 'completed', day, { verdict });
   }
 
@@ -646,7 +711,7 @@ export class UserState {
       fajr: row.bounds.fajr, dhuhr: row.bounds.dhuhr, ...row.assignment,
       doneAt: row.doneAt, excuseAt: row.excuseAt, excuseReason: row.excuseReason,
       canExcuse: open && canExcuse(row.assignment, p, row.bounds, now),
-      canComplete: open && canComplete(row.assignment, p, row.bounds, now),
+      canComplete: open && canComplete(row.assignment, p, row.bounds, now), canUndo: this.canUndo(now),
     };
   }
 
@@ -660,7 +725,7 @@ export class UserState {
       misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,
       pledge: stopped ? this.pledgeText : null,
       announcement: this.announcement, memorizedUnits: this.plan.memorized_count, focus: this.focusState(), rest: this.rest(now),
-      excuses: this.excuses.filter((e) => e.from <= e.last),
+      excuses: this.excuses.filter((e) => e.from <= e.last && (!this.last || e.last >= this.last.day)),
       timeZone: this.configs.length ? this.place(this.last?.day ?? this.programDay(now)).timeZone : null, hijriShift: this.shift,
     };
   }
@@ -686,10 +751,10 @@ export class UserState {
     if (this.dirty) {
       batch.push(q(`UPDATE plan_state SET version = version + 1, memorized_count = ?, pending_repeat = ?, cycle = ?,
           city_changed_at = ?, pledge_for = ?, next_due = ?, focus = ?, focus_started = ?, focus_left = ?,
-          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ? WHERE user_id = ?`,
+          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ?, undo = ? WHERE user_id = ?`,
         this.plan.memorized_count, this.plan.pending_repeat, this.plan.cycle,
         this.plan.city_changed_at, this.plan.pledge_for, this.nextDue(), this.plan.focus, this.plan.focus_started,
-        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, id));
+        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, this.plan.undo, id));
     }
     const row = this.changedDay;
     if (row) {
@@ -712,6 +777,9 @@ export class UserState {
           SELECT ?, json_extract(value, '$.at'), json_extract(value, '$.kind'), json_extract(value, '$.day'),
             json_extract(value, '$.data') FROM json_each(?) ORDER BY key`,
         id, JSON.stringify(this.newEvents)));
+    }
+    if (this.forgotten.length) {
+      batch.push(q('DELETE FROM memorized WHERE user_id = ? AND unit IN (SELECT value FROM json_each(?))', id, JSON.stringify(this.forgotten)));
     }
     if (this.newMemorized.length) {
       batch.push(q(`INSERT INTO memorized (user_id, unit, on_day)

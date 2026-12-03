@@ -94,6 +94,18 @@ export const time = (ms: number): string =>
 export const dateTime = (ms: number): string =>
   new Intl.DateTimeFormat(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(ms);
 
+/** Umm al-Qura date of this moment in the city, with the admin's correction. */
+export const hijriDate = (ms: number, timeZone: string, shift: number): string =>
+  new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-arab', { timeZone, day: 'numeric', month: 'long', year: 'numeric' })
+    .format(ms + shift * 86_400_000);
+export const cityDate = (ms: number, timeZone: string): string =>
+  new Intl.DateTimeFormat(LOCALE, { timeZone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(ms);
+export function cityTime(ms: number, timeZone: string): { h: number; m: number; s: number } {
+  const parts = new Intl.DateTimeFormat('en-US-u-nu-latn', { timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(ms);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)!.value);
+  return { h: get('hour'), m: get('minute'), s: get('second') };
+}
+
 export const dayName = (day: Day): string =>
   new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
     .format(Date.parse(`${day}T00:00:00Z`));

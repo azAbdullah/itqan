@@ -131,14 +131,53 @@ describe('excuses over a range', () => {
     expect(t).toMatchObject({ day: after(1), isRepeat: true, hifz: [1, 2], excuseAt: bounds(after(1)).start });
   });
 
-  it('ending it keeps the open day and frees the rest, once', async () => {
+  it('ending it on the fourth day makes that day ordinary, and keeps the first three', async () => {
+    const { w, u } = await started();
+    const id = (await u.post('/api/excuses', travel(D, after(6)))).body.excuses[0].id;
+    for (let n = 0; n < 3; n++) {
+      w.now = bounds(after(n)).start + 30_000_000;
+      expect((await u.post('/api/finish', { day: after(n), hifz: false, target: null })).status).toBe(200);
+    }
+    w.now = bounds(after(3)).start + 30_000_000;
+    expect((await u.me()).today).toMatchObject({ day: after(3) });
+    const r = await u.post('/api/excuses/end', { id });
+    expect(r.body).toMatchObject({ excuses: [], today: { day: after(3), excuseAt: null, excuseReason: null, hifz: [1, 2] } });
+    expect((await u.post('/api/finish', { day: after(3), hifz: false, target: null })).body).toEqual({ error: 'not_complete' });
+    expect((await u.post('/api/finish', { ...FULL, day: after(3) })).status).toBe(200);
+    expect([0, 1, 2, 3].map((n) => row(w, after(n)).verdict)).toEqual(['excused', 'excused', 'excused', 'done']);
+  });
+
+  it('an excuse for one day is cancelled the same day, and can be taken again', async () => {
+    const { w, u } = await started();
+    const id = (await u.post('/api/excuses', travel(D, D))).body.excuses[0].id;
+    expect((await u.post('/api/excuses/end', { id })).body.today).toMatchObject({ excuseAt: null, canExcuse: true });
+    expect((await u.post('/api/excuses', travel(D, D))).status).toBe(200);
+    expect(w.sql('SELECT last_day FROM excuses ORDER BY last_day')).toEqual([{ last_day: after(-1) }, { last_day: D }]);
+  });
+
+  it('an old excuse without a range is cancelled as today', async () => {
+    const { u } = await started();
+    expect((await u.post('/api/excuses/end', { id: 'today' })).body).toEqual({ error: 'conflict' });
+    await u.post('/api/excuse', { day: D, reason: 'سفر' });
+    expect((await u.post('/api/excuses/end', { id: 'today' })).body.today).toMatchObject({ excuseAt: null, canExcuse: true });
+  });
+
+  it('a completed excused day keeps its excuse when the rest is ended', async () => {
+    const { w, u } = await started();
+    const id = (await u.post('/api/excuses', travel(D, after(5)))).body.excuses[0].id;
+    await u.post('/api/finish', { day: D, hifz: false, target: null });
+    expect((await u.post('/api/excuses/end', { id })).body.excuses).toMatchObject([{ last: D }]);
+    expect(row(w)).toMatchObject({ verdict: 'excused', excuse_reason: 'سفر: إلى أهلي' });
+  });
+
+  it('ending it frees the rest, once', async () => {
     const { w, u } = await started();
     const id = (await u.post('/api/excuses', travel(D, after(5)))).body.excuses[0].id;
     const r = await u.post('/api/excuses/end', { id });
-    expect(r.body.excuses).toMatchObject([{ last: D, to: after(5) }]);
-    expect(r.body.today.excuseAt).not.toBeNull();
+    expect(r.body.excuses).toEqual([]);
+    expect(r.body.today.excuseAt).toBeNull();
     expect((await u.post('/api/excuses/end', { id })).body).toEqual({ error: 'conflict' });
-    await u.post('/api/finish', { day: D, hifz: false, target: null });
+    await u.post('/api/finish', FULL);
     w.now = bounds(after(1)).start;
     expect((await u.me()).today!.excuseAt).toBeNull();
     expect((await u.post('/api/excuses', travel(after(1), after(2)))).status).toBe(200);
@@ -149,6 +188,18 @@ describe('excuses over a range', () => {
     const id = (await u.post('/api/excuses', travel(after(3), after(5)))).body.excuses[0].id;
     expect((await u.post('/api/excuses/end', { id })).body.excuses).toEqual([]);
     expect((await u.post('/api/excuses', travel(after(3), after(5)))).status).toBe(200);
+  });
+
+  it('is refused while the days are still being settled, and a NUL is refused', async () => {
+    const { w, u } = await started();
+    expect((await u.post('/api/excuses', { ...travel(D, D), details: ' a' })).body).toEqual({ error: 'bad_request' });
+    w.revoke('a@x.test');
+    w.now = bounds(after(200)).start + 1;
+    w.restore('a@x.test');
+    const c = await w.login('a');
+    const r = await c.post('/api/excuses', travel(after(125), after(130)));
+    expect(r.status).not.toBe(200);
+    expect(w.sql('SELECT count(*) AS n FROM excuses')[0].n).toBe(0);
   });
 
   it('one user cannot end or see the excuse of another', async () => {
@@ -192,6 +243,85 @@ describe('excuses over a range', () => {
     w.sql(`INSERT INTO users (id, sub, email, name, created_at) VALUES ('x', 'x', 'x', 'x', 0)`);
     w.sql(`INSERT INTO excuses (id, user_id, from_day, to_day, last_day, kind, details, created_at) VALUES ('e', 'x', '${D}', '${D}', '${D}', 'other', 'x', 0)`);
     expect(() => w.sql(`UPDATE excuses SET details = 'y'`)).toThrow(/excuse_fixed/);
+    expect(() => w.sql(`INSERT OR REPLACE INTO excuses SELECT id, user_id, from_day, to_day, last_day, kind, 'y', created_at, ended_at FROM excuses`)).toThrow(/UNIQUE/);
     expect(() => w.sql('DELETE FROM excuses')).toThrow(/append_only/);
+  });
+});
+
+describe('undoing a completion', () => {
+  const plan = (w: World) => w.sql('SELECT memorized_count, pending_repeat, cycle, focus, focus_started, focus_left, next_focus, half_page FROM plan_state')[0];
+  const all = (w: World) => ({ plan: plan(w), memorized: w.sql('SELECT unit, on_day FROM memorized ORDER BY unit'), day: { ...row(w) } });
+
+  it('puts everything back, and the same day can be completed again', async () => {
+    const { w, u } = await started();
+    const before = all(w);
+    const r = await u.post('/api/finish', FULL);
+    expect(r.body.today.canUndo).toBe(true);
+    expect((await u.post('/api/undo', { day: D })).body.today).toMatchObject({ day: D, verdict: 'open', doneAt: {}, canUndo: false });
+    expect(all(w)).toEqual(before);
+    expect((await u.post('/api/undo', { day: D })).body).toEqual({ error: 'closed' });
+    w.now = bounds(D).fajr;
+    await u.post('/api/finish', FULL);
+    expect(row(w).verdict).toBe('caught_up');
+  });
+
+  it('then goes its normal way: grace, then a miss', async () => {
+    const { w, u } = await started();
+    await u.post('/api/finish', FULL);
+    await u.post('/api/undo', { day: D });
+    w.now = bounds(D).fajr;
+    expect((await u.me()).today).toMatchObject({ day: D, isGrace: true });
+    w.now = bounds(D).dhuhr;
+    expect((await u.me()).misses).toEqual([D]);
+    expect((await u.me()).today).toMatchObject({ day: after(1), isRepeat: true, hifz: [1, 2] });
+  });
+
+  it.each([['at fajr', bounds(D).fajr], ['later', bounds(D).dhuhr + 1]])('%s is too late', async (_n, at) => {
+    const { w, u } = await started();
+    await u.post('/api/finish', FULL);
+    w.now = at;
+    expect((await u.post('/api/undo', { day: D })).body).toEqual({ error: 'closed' });
+    expect(row(w).verdict).toBe('done');
+  });
+
+  it('a catch-up opens the next day, so it stays', async () => {
+    const { w, u } = await started();
+    w.now = bounds(D).fajr + 1;
+    expect((await u.post('/api/finish', FULL)).body.today).toMatchObject({ day: after(1), canUndo: false });
+    expect((await u.post('/api/undo', { day: D })).body).toEqual({ error: 'closed' });
+  });
+
+  it('keeps an excuse, and what an older page recorded before', async () => {
+    const { w, u } = await started();
+    await u.post('/api/excuses', travel(D, D));
+    await u.post('/api/done', { day: D, wird: 'review' });
+    w.now += 1000;
+    await u.post('/api/complete', { day: D });
+    expect((await u.post('/api/undo', { day: D })).body.today).toMatchObject({ verdict: 'open', excuseReason: 'سفر: إلى أهلي', doneAt: { review: w.now - 1000 } });
+  });
+
+  it('restores a chosen surah that the day finished, and a half page', async () => {
+    const w = new World(), u = await w.user('a');
+    await u.setup({ ...CONFIG, dailyUnits: 1 }, [{ fromPage: 1, toPage: 1 }]);
+    await u.post('/api/focus', { focus: { kind: 'surah', number: 114 } });
+    await u.post('/api/finish', FULL);
+    w.now = bounds(after(1)).start + 1;
+    for (let n = 1; n < 4; n++) {
+      w.now = bounds(after(n)).start + 1;
+      const before = { plan: plan(w), memorized: w.sql('SELECT unit FROM memorized ORDER BY unit') };
+      const day = (await u.me()).today!.day, opened = { plan: plan(w), memorized: before.memorized };
+      expect((await u.post('/api/finish', { ...FULL, day })).status).toBe(200);
+      expect((await u.post('/api/undo', { day })).status).toBe(200);
+      expect({ plan: plan(w), memorized: w.sql('SELECT unit FROM memorized ORDER BY unit') }).toEqual(opened);
+      expect((await u.post('/api/finish', { ...FULL, day })).status).toBe(200);
+    }
+  });
+
+  it('the database opens the last completed day only', async () => {
+    const { w, u } = await started();
+    await u.post('/api/finish', FULL);
+    w.now = bounds(D).fajr;
+    await u.me();
+    expect(() => w.sql(`UPDATE days SET verdict = NULL, closed_at = NULL, completed_at = NULL WHERE day = '${D}'`)).toThrow(/day_fixed/);
   });
 });

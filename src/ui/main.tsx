@@ -4,6 +4,8 @@ import { StoreContext } from './components';
 import type { Fetch } from './lib/http';
 import { browserStore, isMe, ME_KEY, userId } from './lib/storage';
 import { AppStore } from './store';
+import { applyTheme } from './lib/theme';
+import './fonts.css';
 import './styles.css';
 
 async function start(): Promise<void> {
@@ -15,6 +17,7 @@ async function start(): Promise<void> {
     if (mock) { fetcher = mock.fetch; isOnline = mock.isOnline; mocked = true; }
   }
   const local = browserStore(() => localStorage), session = browserStore(() => sessionStorage);
+  applyTheme(local.store);
   const store = new AppStore({
     fetch: fetcher, local: local.store, session: session.store,
     now: () => Date.now(), uuid: () => crypto.randomUUID(), isOnline,

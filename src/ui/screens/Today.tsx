@@ -1,14 +1,15 @@
+import type * as preact from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { surahsOn } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
 import type { ReviewItem } from '../../domain/wird';
 import type { LogVerdict, Me, Today as TodayData } from '../../shared/api';
-import { Button, Dialog, Field, Icon, Note, Title, useApp, Verdict } from '../components';
+import { Button, Choices, Dialog, Icon, Note, Title, useApp, Verdict, type IconName } from '../components';
 import { boundaryDelay, deadline } from '../lib/clock';
-import { addCount, draftKey, HIFZ_STEPS, loadDraft, markKey, stepKey, TARGET, toggleCheck, type Draft } from '../lib/drafts';
-import { amount, asItems, dateTime, dayName, duration, formatRanges, groupPages, num, pageKey, pageLabel, time } from '../lib/format';
+import { addCount, draftKey, HIFZ_STEPS, loadDraft, markKey, MIN_SESSION, OLD_PAGE, repeated, sessionKey, sessionNeeds, stepKey, TARGET, targetOf, toggleCheck, TWO_SESSIONS, wirdKey, type Draft } from '../lib/drafts';
+import { amount, asItems, cityDate, cityTime, dateTime, dayName, duration, formatRanges, groupPages, hijriDate, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
-import { todayView, WIRD_NAME } from '../lib/view';
+import { missLevel, todayView, WIRD_NAME } from '../lib/view';
 import { leftText, shownName } from './FocusCard';
 
 /** Asks the server at the boundary; this clock only decides when to ask. */
@@ -42,7 +43,8 @@ function Countdown({ label, at }: { label: string; at: number }) {
   );
 }
 
-function useDraft(me: Me, day: string) {
+/** `hifz` is the day's new pages: marks of theirs outlive a missed day. */
+function useDraft(me: Me, day: string, hifz: number[]) {
   const { store } = useApp();
   const user = userId(me), kv = store.deps.local;
   const [draft, setDraft] = useState<Draft>(() => loadDraft(kv, user, day));
@@ -56,137 +58,197 @@ function useDraft(me: Me, day: string) {
   const keep = (r: { draft: Draft; saved: boolean }) => { setDraft(r.draft); setSaved(r.saved); };
   return {
     draft, saved,
-    toggle: (key: string) => keep(toggleCheck(kv, user, day, key)),
-    count: (key: string, by: 1 | -1) => keep(addCount(kv, user, day, key, by)),
+    toggle: (key: string) => keep(toggleCheck(kv, user, day, key, hifz)),
+    count: (key: string, by: 1 | -1): Draft => { const r = addCount(kv, user, day, key, by, hifz); keep(r); return r.draft; },
   };
 }
 type DraftApi = ReturnType<typeof useDraft>;
 
-function Counter({ wird, items, start, d, onClose }: { wird: WirdKind; items: ReviewItem[]; start: number; d: DraftApi; onClose: () => void }) {
-  const pages = groupPages(items), target = TARGET[wird]!;
-  const [at, setAt] = useState(start);
-  const page = pages[at]!, key = markKey(wird, pageKey(page)), n = d.draft.counts[key] ?? 0;
-  return (
-    <Dialog sheet title={`${WIRD_NAME[wird]}، صفحة ${pageLabel(page)}`} onClose={onClose}>
-      <p class="hint">عدّاد على جهازك للمساعدة فقط. لا يُسجّل الورد إلا بزر «تم».</p>
-      <p class="count"><span class="big">{num(n)}</span> <span>من {num(target)}</span></p>
-      <progress value={Math.min(n, target)} max={target} aria-label={`تكرار صفحة ${pageLabel(page)}`} />
-      {n >= target && <p class="reached"><Icon name="check" /> بلغت العدد المطلوب لهذه الصفحة</p>}
-      {pages.length > 1 && (
-        <div class="row">
-          <Button disabled={at === 0} onClick={() => setAt(at - 1)}>الصفحة السابقة</Button>
-          <Button disabled={at === pages.length - 1} onClick={() => setAt(at + 1)}>الصفحة التالية</Button>
-        </div>
-      )}
-      <div class="row">
-        <Button disabled={n === 0} onClick={() => d.count(key, -1)}>تراجع عن آخر تكرار</Button>
-        <Button onClick={onClose}>إغلاق</Button>
-      </div>
-      <button type="button" class="tap" onClick={() => d.count(key, 1)}>تكرار +١</button>
-    </Dialog>
-  );
-}
-
-interface RowProps { wird: WirdKind; today: TodayData; d: DraftApi; locked: boolean; n: number }
-
-/** The marks of a wird's pages, with its counters; drafts on this device only. */
-function Marks({ wird, items, d }: { wird: WirdKind; items: ReviewItem[]; d: DraftApi }) {
-  const [counter, setCounter] = useState<number | null>(null);
-  const pages = groupPages(items), target = TARGET[wird], name = WIRD_NAME[wird];
+/** The pages of a wird, marked one by one, with a counter for yesterday's. */
+function Marks({ wird, items, d, locked }: { wird: WirdKind; items: ReviewItem[]; d: DraftApi; locked: boolean }) {
+  const pages = groupPages(items), target = TARGET[wird];
   const marked = pages.filter((p) => d.draft.checks[markKey(wird, pageKey(p))]).length;
   return (
     <>
-      <details class="drafts" open={pages.length <= 2}>
-        <summary>علاماتي ({num(marked)} من {num(pages.length)})</summary>
-        <ul class="marks">
-          {pages.map((p, i) => {
-            const key = markKey(wird, pageKey(p)), n = d.draft.counts[key] ?? 0;
-            return (
-              <li key={key}>
-                <label class="mark"><input type="checkbox" checked={!!d.draft.checks[key]} onChange={() => d.toggle(key)} /><span><span class="sr">{name}، صفحة </span>{pageLabel(p)}</span></label>
-                {target && <button type="button" class="btn b-plain" onClick={() => setCounter(i)} aria-label={`عدّاد تكرار صفحة ${pageLabel(p)}، ${num(n)} من ${num(target)}`}>
-                  {num(n)} من {num(target)}{n >= target && <Icon name="check" />}</button>}
-              </li>
-            );
-          })}
-        </ul>
-      </details>
-      {counter !== null && counter < pages.length && <Counter wird={wird} items={items} start={counter} d={d} onClose={() => setCounter(null)} />}
+      <p class="hint">علاماتي: {num(marked)} من {num(pages.length)}. مسودة على جهازك للمساعدة.</p>
+      <ul class="marks">
+        {pages.map((p) => {
+          const key = markKey(wird, pageKey(p)), n = d.draft.counts[key] ?? 0;
+          return (
+            <li key={key}>
+              <label class="mark"><input type="checkbox" disabled={locked} checked={!!d.draft.checks[key]} onChange={() => d.toggle(key)} /><span><span class="sr">{WIRD_NAME[wird]}، صفحة </span>{pageLabel(p)}</span></label>
+              {target && <span class="mini">
+                <button type="button" class="round" disabled={locked || n === 0} aria-label={`أنقص تكرار صفحة ${pageLabel(p)}`} onClick={() => d.count(key, -1)}>−</button>
+                <span class="mini-n">{num(n)} من {num(target)}</span>
+                <button type="button" class="round" disabled={locked} aria-label={`زد تكرار صفحة ${pageLabel(p)}`} onClick={() => d.count(key, 1)}>+</button>
+              </span>}
+            </li>
+          );
+        })}
+      </ul>
     </>
   );
 }
 
-/** A wird as one row of the plan: what to read, and the button that records it on the server. */
-function Wird({ wird, today, d, locked, n }: RowProps) {
-  const { store, s } = useApp();
-  const items: ReviewItem[] = wird === 'review' ? today.review : asItems(today[wird]);
-  const ranges = formatRanges(items), doneAt = today.doneAt[wird], target = TARGET[wird], name = WIRD_NAME[wird];
-  const stepsLeft = wird === 'hifz' ? HIFZ_STEPS.filter((x) => !d.draft.checks[stepKey(x.id)]).length : 0;
-  const title = wird === 'hifz' ? 'تكرار الوجه غيبًا' : wird === 'repeat' ? name : `${name} غيبًا`;
+/** New or old page, one session or two, and the counter. */
+function HifzSheet({ today, d, locked }: { today: TodayData; d: DraftApi; locked: boolean }) {
+  const pages = groupPages(asItems(today.hifz));
+  const [at, setAt] = useState(0), [session, setSession] = useState<1 | 2>(1);
+  const page = pages[Math.min(at, pages.length - 1)]!, key = pageKey(page);
+  const target = targetOf(d.draft), two = !!d.draft.checks[TWO_SESSIONS], n1 = d.draft.counts[sessionKey(key, 1)] ?? 0, n2 = d.draft.counts[sessionKey(key, 2)] ?? 0;
+  const needs = sessionNeeds(target, two, n1), now = two ? session : 1;
+  const n = now === 1 ? n1 : n2, need = now === 1 ? needs.first : needs.second;
+  const set = (name: string, on: boolean) => { if (!!d.draft.checks[name] !== on) d.toggle(name); };
+  const tap = (by: 1 | -1) => {
+    const next = d.count(sessionKey(key, now), by);
+    // Reaching the number marks the box, as pressing it would.
+    if (by === 1 && !next.checks[wirdKey('hifz')] && pages.every((p) => repeated(next, pageKey(p)))) d.toggle(wirdKey('hifz'));
+  };
   return (
-    <li class={`step ${doneAt === undefined ? '' : 'is-done'} ${items.length ? '' : 'empty'}`}>
-      <span class="step-n" aria-hidden="true">{doneAt === undefined ? num(n) : <Icon name="check" />}</span>
+    <>
+      <fieldset disabled={locked} class="two-choices">
+        <Choices legend="نوع الحفظ" value={target} onChange={(v) => set(OLD_PAGE, v === 30)}
+          options={[{ value: 40 as const, label: 'حفظ جديد', hint: '٤٠ تكرارًا' }, { value: 30 as const, label: 'حفظ قديم ضعيف', hint: '٣٠ تكرارًا' }]} />
+        <Choices legend="الجلسات" value={two ? 2 : 1} onChange={(v) => { set(TWO_SESSIONS, v === 2); setSession(1); }}
+          options={[{ value: 1, label: 'جلسة واحدة' }, { value: 2, label: 'جلستان', hint: `كل جلسة ${num(MIN_SESSION)} على الأقل` }]} />
+      </fieldset>
+      {pages.length > 1 && <div class="chips">{pages.map((p, i) => <button type="button" key={pageKey(p)} class="chip" aria-pressed={i === at} onClick={() => setAt(i)}>صفحة {pageLabel(p)}{repeated(d.draft, pageKey(p)) && <Icon name="check" />}</button>)}</div>}
+      {two && <div class="segments" role="group" aria-label="الجلسة">
+        <button type="button" aria-pressed={session === 1} onClick={() => setSession(1)}>الأولى: {num(n1)}</button>
+        <button type="button" aria-pressed={session === 2} disabled={n1 < MIN_SESSION} onClick={() => setSession(2)}>الثانية: {num(n2)} من {num(needs.second)}</button>
+      </div>}
+      <button type="button" class="dial" disabled={locked} aria-label={`تكرار ${num(n)} من ${num(need)}، اضغط للزيادة`} onClick={() => tap(1)}><span class="big">{num(n)}</span><span class="gold">من {num(need)}{two && now === 1 ? ' على الأقل' : ''}</span></button>
+      <div class="dial-keys">
+        <button type="button" class="round big-round" disabled={locked} aria-label="زد تكرارًا" onClick={() => tap(1)}>+</button>
+        <button type="button" class="round big-round" disabled={locked || n === 0} aria-label="تراجع عن تكرار" onClick={() => tap(-1)}>−</button>
+      </div>
+      {two && <p class="hint center-text">المجموع {num(n1 + n2)}، والمطلوب {num(needs.second + n1 < target ? target : Math.max(target, n1 + needs.second))}.</p>}
+      {repeated(d.draft, key) && <p class="reached"><Icon name="check" /> بلغت العدد المطلوب لهذه الصفحة</p>}
+    </>
+  );
+}
+
+const STEP_ICON: Record<string, IconName> = { listen: 'headphones', tafsir: 'today', attempt: 'bookmark', record: 'mic' };
+const WIRD_ICON: Record<WirdKind, IconName> = { hifz: 'repeat', repeat: 'redo', rabt: 'link', review: 'redo' };
+
+/** A step of the plan: its number on the line, and a card with an icon, the text and a box. */
+function Step({ n, icon, title, sub, on, box, disabled, onOpen, empty, badge }:
+  { n: number; icon: IconName; title: string; sub: preact.ComponentChildren; on: boolean; box?: () => void; disabled?: boolean; onOpen?: () => void; empty?: boolean; badge?: preact.ComponentChildren }) {
+  const text = <><span class="disc"><Icon name={icon} /></span><span class="step-text"><strong>{title}</strong><span class={`gold ${onOpen ? 'under' : ''}`}>{sub}</span>{badge}</span></>;
+  return (
+    <li class={`step ${on ? 'is-done' : ''} ${empty ? 'empty' : ''}`}>
+      <span class="step-n" aria-hidden="true">{num(n)}</span>
       <div class="step-body">
-        <div class="step-line">
-          <div class="step-text">
-            <strong>{title}</strong>
-            {items.length === 0 ? <span class="hint">لا يوجد اليوم</span> : (
-              <span class="step-pages"><span class="sr">{ranges.spoken}</span><span aria-hidden="true">{ranges.text}</span>
-                <span class="hint"> ({target ? `التكرار ${num(target)}` : amount(items)})</span></span>
-            )}
-          </div>
-          {items.length > 0 && (doneAt !== undefined ? <span class="badge v-done">سُجّل {time(doneAt)}</span>
-            : !locked && <Button kind="main" busy={s.busy === 'done' && s.busyWird === wird} disabled={!store.canWrite || stepsLeft > 0} aria-label={`تم: ${name}`}
-                onClick={() => void store.write({ type: 'done', day: today.day, wird })}>تم</Button>)}
-        </div>
-        {items.length > 0 && !locked && doneAt === undefined && (
-          <>
-            {stepsLeft > 0 && <p class="hint">علّم الخطوات السابقة أولًا، بقي {num(stepsLeft)}.</p>}
-            <Marks wird={wird} items={items} d={d} />
-          </>
-        )}
+        {onOpen ? <button type="button" class="step-open" aria-haspopup="dialog" onClick={onOpen}>{text}</button>
+          : box ? <span class="step-open" onClick={disabled ? undefined : box}>{text}</span> : <span class="step-open">{text}</span>}
+        {box && <label class="box"><input type="checkbox" checked={on} disabled={!!disabled} aria-label={title} onChange={box} /></label>}
       </div>
     </li>
   );
 }
 
-/** Today's plan in order: the new page and its steps, then yesterday's, rabt and review. */
 function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: DraftApi; locked: boolean }) {
-  const pages = groupPages(asItems(today.hifz));
-  const hifzDone = today.doneAt.hifz !== undefined, excused = today.excuseAt !== null && !hifzDone, hasHifz = pages.length > 0;
+  const [open, setOpen] = useState<WirdKind | null>(null);
+  const pages = groupPages(asItems(today.hifz)), hasHifz = pages.length > 0;
+  const hifzDone = today.doneAt.hifz !== undefined, excused = today.excuseAt !== null && !hifzDone;
+  const itemsOf = (k: WirdKind): ReviewItem[] => (k === 'review' ? today.review : asItems(today[k]));
   let n = 0;
+  const wird = (k: WirdKind, title: string) => {
+    const items = itemsOf(k), doneAt = today.doneAt[k], ranges = formatRanges(items);
+    if (!items.length) return <Step key={k} n={++n} icon={WIRD_ICON[k]} title={title} sub="لا يوجد اليوم" on={false} empty />;
+    const on = doneAt !== undefined || !!d.draft.checks[wirdKey(k)];
+    return <Step key={k} n={++n} icon={WIRD_ICON[k]} title={title} on={on} disabled={locked || doneAt !== undefined} box={() => d.toggle(wirdKey(k))} onOpen={() => setOpen(k)}
+      sub={k === 'hifz' ? `${num(targetOf(d.draft))} مرة${d.draft.checks[TWO_SESSIONS] ? ' على جلستين' : ''}` : <><span class="sr">{ranges.spoken}</span><span aria-hidden="true">{k === 'repeat' ? `الوجه ${ranges.text}، ${num(TARGET.repeat!)} مرات` : `من الوجه (${ranges.text})`}</span></>}
+      badge={doneAt !== undefined ? <span class="hint">سُجّل {time(doneAt)}</span> : undefined} />;
+  };
   return (
-    <section class="card plan" aria-labelledby="plan-h">
-      <h2 id="plan-h">خطة اليوم بالترتيب</h2>
+    <>
+      <h2 class="plan-head"><Icon name="log" /> خطة اليوم بالترتيب</h2>
       <ol class="steps">
         {hasHifz ? (
           <>
-            <li class={`step ${hifzDone ? 'is-done' : ''}`}>
-              <span class="step-n" aria-hidden="true">{num(++n)}</span>
-              <div class="step-body"><div class="step-line"><div class="step-text"><strong>رقم الوجه{excused && <span class="badge v-excused">معذور اليوم، ويُرحّل</span>}</strong>
-                <span class="step-pages">{pages.map(pageLabel).join('، ')}<span class="hint"> ({[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join("، ")})</span></span>
+            <Step n={++n} icon="today" title="رقم الوجه" on={hifzDone} onOpen={() => setOpen('hifz')} sub={pages.map(pageLabel).join('، ')}
+              badge={<>
+                <span class="hint">{[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join('، ')}، {targetOf(d.draft) === 30 ? 'حفظ قديم ضعيف' : 'حفظ جديد'}</span>
+                {excused && <span class="badge v-excused">معذور اليوم، ويُرحّل</span>}
                 {me.focus?.current && <span class="hint">ملتزم بحفظ {shownName(me.focus.current)}، بقي {leftText(me.focus.leftPages)}</span>}
                 {pages.some((p) => p.part !== 'full') && <span class="hint">قف عند أقرب نهاية آية لوسط الصفحة.</span>}
-              </div></div></div>
-            </li>
-            {!excused && HIFZ_STEPS.map((x) => {
-              const on = hifzDone || !!d.draft.checks[stepKey(x.id)];
-              return (
-                <li key={x.id} class={`step ${on ? 'is-done' : ''}`}>
-                  <span class="step-n" aria-hidden="true">{num(++n)}</span>
-                  <div class="step-body"><label class="step-line tick"><span class="step-text"><strong>{x.label}</strong><span class="hint">{x.hint}</span></span>
-                    <input type="checkbox" checked={on} disabled={locked || hifzDone} onChange={() => d.toggle(stepKey(x.id))} /></label></div>
-                </li>
-              );
-            })}
-            {!excused && <Wird wird="hifz" today={today} d={d} locked={locked} n={++n} />}
+              </>} />
+            {HIFZ_STEPS.map((x) => <Step key={x.id} n={++n} icon={STEP_ICON[x.id]!} title={x.label} sub={x.hint} on={hifzDone || !!d.draft.checks[stepKey(x.id)]}
+              disabled={locked || hifzDone} box={() => d.toggle(stepKey(x.id))} />)}
+            {wird('hifz', 'تكرار الوجه غيبًا')}
           </>
-        ) : <Wird wird="hifz" today={today} d={d} locked={locked} n={++n} />}
-        <Wird wird="repeat" today={today} d={d} locked={locked} n={++n} />
-        <Wird wird="rabt" today={today} d={d} locked={locked} n={++n} />
-        <Wird wird="review" today={today} d={d} locked={locked} n={++n} />
+        ) : wird('hifz', 'الحفظ')}
+        {wird('repeat', 'تكرار الأمس')}
+        {wird('rabt', 'ربط حصة اليوم غيبًا')}
+        {wird('review', 'مراجعة غيبًا')}
       </ol>
-      {!locked && <p class="hint">المربعات والعدّادات مسودة على جهازك. التسجيل بزر «تم»، ونقص الربط أو المراجعة أو تكرار الأمس تفريط كامل.</p>}
+      {open && (
+        <Dialog sheet title={open === 'hifz' ? `الحفظ، الوجه ${pages.map(pageLabel).join('، ')}` : `${WIRD_NAME[open]} (${amount(itemsOf(open))})`} onClose={() => setOpen(null)}>
+          {open === 'hifz' ? <HifzSheet today={today} d={d} locked={locked || hifzDone} /> : <Marks wird={open} items={itemsOf(open)} d={d} locked={locked} />}
+          <Button onClick={() => setOpen(null)}>إغلاق</Button>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function Clock({ timeZone, offset }: { timeZone: string; offset: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const { h, m, s } = cityTime(now + offset, timeZone);
+  const hand = (angle: number, length: number, cls: string) => <line class={cls} x1="50" y1="50" x2="50" y2={50 - length} transform={`rotate(${angle} 50 50)`} />;
+  return (
+    <svg class="clock" viewBox="0 0 100 100" role="img" aria-label={`الساعة ${num(h)}:${num(m).padStart(2, '٠')}`}>
+      <circle class="face" cx="50" cy="50" r="48" />
+      {Array.from({ length: 12 }, (_, i) => <text key={i} x={50 + 39 * Math.sin((i + 1) * Math.PI / 6)} y={50 - 39 * Math.cos((i + 1) * Math.PI / 6) + 3}>{i + 1}</text>)}
+      {hand((h % 12) * 30 + m / 2, 21, 'hand-h')}{hand(m * 6 + s / 10, 30, 'hand-m')}{hand(s * 6, 33, 'hand-s')}
+      <circle class="pin" cx="50" cy="50" r="3" />
+    </svg>
+  );
+}
+
+/** What is left of the day, in the upper card. */
+function Left({ at, offset }: { at: number; offset: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  return <span dir="ltr" class="digits-s">{duration(at - now - offset)}</span>;
+}
+
+function Overview({ me, at, label }: { me: Me; at: number | null; label: string }) {
+  const { s } = useApp();
+  const [stats, setStats] = useState(false);
+  const zone = me.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, now = Date.now() + s.offset;
+  const pages = me.memorizedUnits / 2;
+  return (
+    <section class="card overview" aria-label="ملخص">
+      <div class="inset when">
+        <Clock timeZone={zone} offset={s.offset} />
+        <div><span>{cityDate(now, zone)}</span><strong>{hijriDate(now, zone, me.hijriShift ?? 0)}</strong>
+          {at !== null && <span class="gold">{label} <Left at={at} offset={s.offset} /></span>}</div>
+      </div>
+      <dl class="pair">
+        <div class={`inset miss-${missLevel(me.chancesLeft)}`}><span class="disc"><Icon name="warn" /></span><div><dt>التفريط هذا الشهر</dt><dd>{num(me.misses.length)}</dd></div></div>
+        <div class={`inset miss-${missLevel(me.chancesLeft)}`}><span class="disc"><Icon name="shield" /></span><div><dt>الفرص الباقية</dt><dd>{num(me.chancesLeft)}</dd></div></div>
+      </dl>
+      <hr />
+      <div class="pair">
+        <button type="button" class="pill" aria-haspopup="dialog" onClick={() => setStats(true)}><Icon name="chart" /> إحصائياتي</button>
+        <a class="pill" href="#/excuses"><Icon name="info" /> أعذار التوقف</a>
+      </div>
+      {stats && (
+        <Dialog sheet title="إحصائياتي" onClose={() => setStats(false)}>
+          <dl class="cells">
+            <div><dt>المحفوظ</dt><dd>{num(pages)} من {num(604)}</dd></div>
+            <div><dt>النسبة</dt><dd>{num(Math.floor(pages / 6.04))}٪</dd></div>
+            <div><dt>تفريط الشهر</dt><dd>{num(me.misses.length)}</dd></div>
+            <div><dt>الفرص الباقية</dt><dd>{num(me.chancesLeft)}</dd></div>
+          </dl>
+          <progress value={pages} max={604} aria-label="المحفوظ من المصحف" />
+          {me.misses.length > 0 && <><strong>أيام التفريط</strong><ul>{me.misses.map((x) => <li key={x}>{dayName(x)}</li>)}</ul></>}
+          <Button onClick={() => setStats(false)}>إغلاق</Button>
+        </Dialog>
+      )}
     </section>
   );
 }
@@ -209,6 +271,49 @@ const RESULT: Record<LogVerdict, string> = {
   missed: 'حُسب هذا اليوم تفريطًا.', suspended: 'حُسب هذا اليوم ضمن أيام التوقيف.',
 };
 
+function UndoButton({ day }: { day: string }) {
+  const { store, s } = useApp();
+  const [asking, setAsking] = useState(false);
+  return (
+    <>
+      <Button busy={s.busy === 'undo'} disabled={!store.canWrite} onClick={() => setAsking(true)}><Icon name="redo" /> إلغاء الإتمام</Button>
+      {asking && (
+        <Dialog title="إلغاء الإتمام؟" onClose={() => setAsking(false)}>
+          <p>يرجع اليوم مفتوحًا كأنك لم تضغط، ويُلغى ما سُجّل من حفظه. علاماتك على هذا الجهاز تبقى.</p>
+          <p><strong>يلزم الإتمام من جديد قبل الفجر، وبعده استدراك حتى الظهر، ثم تفريط.</strong></p>
+          <div class="row">
+            <Button kind="main" disabled={!store.canWrite} onClick={() => { setAsking(false); void store.write({ type: 'undo', day }); }}>نعم، ألغِ الإتمام</Button>
+            <Button onClick={() => setAsking(false)}>رجوع</Button>
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+/** The excuse of the open day, whichever way it was taken. */
+function ExcuseBar({ me, today }: { me: Me; today: TodayData }) {
+  const { store, s } = useApp();
+  const [asking, setAsking] = useState(false);
+  const range = (me.excuses ?? []).find((e) => e.endedAt === null && e.from <= today.day && today.day <= e.last);
+  return (
+    <Note tone="plain" icon="shield">
+      <strong>معذور عن الحفظ{range && range.last > today.day ? ` حتى ${dayName(range.last)}` : ' اليوم'}</strong>
+      {today.excuseReason && <p>{today.excuseReason}</p>}
+      <Button busy={s.busy === 'endExcuse'} disabled={!store.canWrite} onClick={() => setAsking(true)}>إلغاء العذر</Button>
+      {asking && (
+        <Dialog title="إلغاء العذر؟" onClose={() => setAsking(false)}>
+          <p>يعود ورد الحفظ مطلوبًا من هذا اليوم نفسه وما بعده. الأيام التي أتممتها بعذر تبقى كما هي.</p>
+          <div class="row">
+            <Button kind="main" disabled={!store.canWrite} onClick={() => { setAsking(false); void store.write({ type: 'endExcuse', id: range?.id ?? 'today' }); }}>نعم، ألغِ العذر</Button>
+            <Button onClick={() => setAsking(false)}>رجوع</Button>
+          </div>
+        </Dialog>
+      )}
+    </Note>
+  );
+}
+
 function Result({ day, verdict, nextFajr }: { day: string; verdict: LogVerdict | null; nextFajr: number | null }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => ref.current?.focus(), []);
@@ -222,88 +327,58 @@ function Result({ day, verdict, nextFajr }: { day: string; verdict: LogVerdict |
   );
 }
 
-function Complete({ today, remaining }: { today: TodayData; remaining: WirdKind[] }) {
+function Complete({ today, remaining, stepsLeft, ready, d }: { today: TodayData; remaining: WirdKind[]; stepsLeft: number; ready: boolean; d: DraftApi }) {
   const { store, s } = useApp();
-  const [asking, setAsking] = useState(false);
-  const [reason, setReason] = useState('');
-  const ready = today.canComplete, allDone = remaining.length === 0;
+  const busy = s.busy === 'finish';
+  const hifz = today.hifz.length > 0 && today.doneAt.hifz === undefined && !!d.draft.checks[wirdKey('hifz')];
+  const left = [stepsLeft > 0 && `خطوات الحفظ (${num(stepsLeft)})`, ...remaining.map((k) => WIRD_NAME[k])].filter(Boolean).join('، ');
   return (
-    <>
-      {today.canExcuse && (
-        <section class="card">
-          <h2>عذر عن الحفظ</h2>
-          <p>لا تستطيع الحفظ اليوم؟ العذر يرفع عنك حفظ اليوم وحده، ويُرحّل الوجه نفسه. ويبقى تكرار الأمس والربط والمراجعة، ثم «إتمام».</p>
-          <Button busy={s.busy === 'excuse'} disabled={!store.canWrite} onClick={() => setAsking(true)}>عذر</Button>
-        </section>
-      )}
-      {asking && (
-        <Dialog title="تسجيل عذر عن الحفظ؟" onClose={() => setAsking(false)}>
-          <p>يُسجّل في سجلك ولا يُحذف، ويُرحّل الوجه إلى ورد الحفظ التالي، ولا يُحسب عليك تفريط بسبب الحفظ.</p>
-          <p><strong>أكمل بقية أورادك واضغط «إتمام» في مهلة اليوم المعتادة.</strong></p>
-          <Field label="سبب العذر" hint="يُحفظ في سجلك، ولا يظهر في لوحة الأدمن.">{(p) => <textarea {...p} rows={2} maxLength={300} value={reason} onInput={(e) => setReason(e.currentTarget.value)} />}</Field>
-          <div class="row">
-            <Button kind="main" disabled={!store.canWrite || !today.canExcuse || !reason.trim()} onClick={() => { setAsking(false); void store.write({ type: 'excuse', day: today.day, reason: reason.trim() }); }}>نعم، سجّل العذر</Button>
-            <Button onClick={() => setAsking(false)}>رجوع</Button>
-          </div>
-        </Dialog>
-      )}
-      <section class={`card complete ${ready ? 'ready' : ''}`} aria-labelledby="complete-h">
-        {ready ? (
-          <>
-            <h2 id="complete-h"><Icon name="warn" /> {today.excuseAt === null || today.doneAt.hifz !== undefined ? 'انتهت أورادك، ولم تضغط «إتمام» بعد' : 'العذر مسجّل وانتهت بقية أورادك، ولم تضغط «إتمام» بعد'}</h2>
-            <p>لا يُحسب اليوم إلا بالضغط على «إتمام». {today.isGrace || !allDone ? 'من لم يضغط حتى الظهر حُسب يومه تفريطًا.' : 'الضغط بعد الفجر يُحسب استدراكًا، ومن لم يضغط حتى الظهر حُسب يومه تفريطًا.'}</p>
-          </>
-        ) : (
-          <>
-            <h2 id="complete-h">إتمام اليوم</h2>
-            <p>{allDone ? 'الإتمام غير متاح الآن حسب الخادم.' : `بقي: ${remaining.map((k) => WIRD_NAME[k]).join('، ')}.`} زر منفصل لا بد منه لإغلاق اليوم.</p>
-          </>
-        )}
-        <Button kind="main" busy={s.busy === 'complete'} disabled={!ready || !store.canWrite}
-          onClick={() => void store.write({ type: 'complete', day: today.day })}>إتمام</Button>
-      </section>
-    </>
+    <section class={`complete ${ready ? 'ready' : ''}`} aria-label="إتمام اليوم">
+      <Button kind="main" busy={busy} disabled={!ready || !store.canWrite}
+        onClick={() => void store.write({ type: 'finish', day: today.day, hifz, target: hifz ? targetOf(d.draft) : null })}><Icon name="check" /> تأكيد إتمام البرنامج</Button>
+      <p class="hint center-text">{ready ? <strong>لم يُسجّل شيء بعد. {today.isGrace ? 'من لم يضغط حتى الظهر حُسب يومه تفريطًا.' : 'الضغط بعد الفجر استدراك، ومن لم يضغط حتى الظهر حُسب يومه تفريطًا.'}</strong>
+        : left ? `بقي: ${left}.` : 'الإتمام غير متاح الآن حسب الخادم.'}</p>
+    </section>
   );
 }
 
 export function Today({ me, today }: { me: Me; today: TodayData }) {
   const { s } = useApp();
-  const d = useDraft(me, today.day);
-  const v = todayView(today);
-  const grace = v.kind === 'working' && v.grace;
+  const d = useDraft(me, today.day, today.hifz);
+  const v = todayView(today, (k) => !!d.draft.checks[wirdKey(k)]);
+  const working = v.kind === 'working', grace = working && v.grace;
+  const hifzOpen = today.hifz.length > 0 && today.doneAt.hifz === undefined, hifzMarked = !!d.draft.checks[wirdKey('hifz')];
+  // On an excused day the steps count only when its hifz is marked as done.
+  const stepsLeft = hifzOpen && (today.excuseAt === null || hifzMarked) ? HIFZ_STEPS.filter((x) => !d.draft.checks[stepKey(x.id)]).length : 0;
+  const ready = working && v.remaining.length === 0 && stepsLeft === 0;
+  const page = groupPages(asItems(today.hifz))[0]?.page;
   const earlier = s.result && s.result.day !== today.day ? s.result : null;
   return (
     <div class={grace ? 'grace' : ''}>
-      <Title sub={dayName(today.day)}>{grace ? 'استدراك يوم أمس' : 'ورد اليوم'}</Title>
+      <div class={grace ? '' : 'sr'}><Title sub={dayName(today.day)}>{grace ? 'استدراك يوم أمس' : 'ورد اليوم'}</Title></div>
       {earlier && <Result {...earlier} nextFajr={today.fajr} />}
       {grace && (
         <Note tone="warn" icon="redo">
           <strong>هذه صفحة استدراك ليوم لم يكتمل قبل الفجر.</strong>
-          <p>أكمل الناقص ثم اضغط «إتمام» قبل الظهر. يظهر ورد اليوم الجديد بعد ذلك، بمهلته المعتادة.</p>
+          <p>أكمل الناقص ثم اضغط «تأكيد إتمام البرنامج» قبل الظهر. يظهر ورد اليوم الجديد بعد ذلك، بمهلته المعتادة.</p>
         </Note>
       )}
-      {today.isRepeat && v.kind === 'working' && <Note tone="plain" icon="redo"><p>هذه إعادة لورد يوم فُرّط فيه. الحفظ الذي أُنجز لا يُطلب من جديد.</p></Note>}
+      {today.isRepeat && working && <Note tone="plain" icon="redo"><p>هذه إعادة لورد يوم فُرّط فيه. ما علّمته من حفظه على هذا الجهاز بقي معلّمًا.</p></Note>}
       {v.kind === 'closed' && <Result day={today.day} verdict={v.verdict} nextFajr={today.fajr} />}
+      {v.kind === 'closed' && today.canUndo && <div class="links"><UndoButton day={today.day} /></div>}
       {v.kind === 'missed' && <Result day={today.day} verdict="missed" nextFajr={null} />}
-      <dl class="stats">
-        <div><dt>تفريط الشهر</dt><dd>{num(me.misses.length)}</dd></div>
-        <div><dt>الفرص الباقية</dt><dd>{num(me.chancesLeft)}</dd></div>
-        <div><dt>المحفوظ</dt><dd>{num(me.memorizedUnits / 2)}</dd></div>
-      </dl>
+      <Overview me={me} at={working ? deadline(today) : v.kind === 'closed' ? today.fajr : null} label={v.kind === 'closed' ? 'الورد التالي بعد' : grace ? 'المتبقي حتى الظهر' : 'الوقت المتبقي'} />
       {v.kind === 'closed' && <Countdown label="ورد اليوم التالي يظهر بعد الفجر، بقي" at={today.fajr} />}
       {!d.saved && <Note tone="warn"><p>تعذّر حفظ العلامات على هذا الجهاز. قد تضيع عند إغلاق الصفحة.</p></Note>}
       {me.rest && <RestCard me={me} />}
-      <PlanList me={me} today={today} d={d} locked={v.kind !== 'working'} />
-      {v.kind === 'working' && <Countdown label={grace ? 'الوقت المتبقي حتى الظهر' : 'الوقت المتبقي حتى الفجر'} at={deadline(today)} />}
-      {v.kind === 'working' && <Complete today={today} remaining={v.remaining} />}
-      {v.kind === 'working' && v.waitingForComplete && (
-        <a class="jump" href="#complete-h" onClick={(e) => {
-          e.preventDefault();
-          const button = document.querySelector<HTMLButtonElement>('.complete .btn');
-          button?.scrollIntoView({ block: 'center' });
-          button?.focus();
-        }}><Icon name="warn" /> لم تضغط «إتمام» بعد. انتقل إلى الزر</a>
-      )}
+      {working && today.excuseAt !== null && today.doneAt.hifz === undefined && <ExcuseBar me={me} today={today} />}
+      <section class="card plan" aria-label="خطة اليوم">
+        <PlanList me={me} today={today} d={d} locked={!working} />
+        {working && <Countdown label={grace ? 'الوقت المتبقي حتى الظهر' : 'الوقت المتبقي'} at={deadline(today)} />}
+        {working && <Complete today={today} remaining={v.remaining} stepsLeft={stepsLeft} ready={ready} d={d} />}
+        {page && <div class="links"><a class="pill" href={`https://quran.com/page/${page}`} target="_blank" rel="noopener noreferrer"><Icon name="headphones" /> سماع وقراءة</a></div>}
+      </section>
+      {working && <p class="hint center-text">العلامات على هذا الجهاز وحده، ولا يصل الخادم شيء قبل «تأكيد إتمام البرنامج».</p>}
     </div>
   );
 }

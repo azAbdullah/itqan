@@ -14,12 +14,12 @@ import { screenFor, tabOf, todayView } from './view';
 const pages = (from: number, to: number) => Array.from({ length: (to - from + 1) * 2 }, (_, i) => from * 2 - 1 + i);
 const today = (over: Partial<Today> = {}): Today => ({
   day: '2026-12-02', verdict: 'open', isGrace: false, isRepeat: false, fajr: 100, dhuhr: 200, repeat: [1, 2], rabt: [], review: [],
-  hifz: [3, 4], doneAt: {}, excuseAt: null, canExcuse: false, canComplete: false, ...over,
+  hifz: [3, 4], doneAt: {}, excuseAt: null, excuseReason: null, canExcuse: false, canComplete: false, canUndo: false, ...over,
 });
 const me = (over: Partial<Me> = {}): Me => ({
   serverNow: 0, csrf: 'secret', name: 'n', email: 'A@x.test', isAdmin: false, state: 'active', config: null, today: today(),
   misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0,
-  focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, rest: null, ...over,
+  focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, rest: null, excuses: [], timeZone: 'Africa/Cairo', hijriShift: 0, ...over,
 });
 
 describe('format', () => {
@@ -187,7 +187,7 @@ describe('setup', () => {
 
 describe('log', () => {
   const day = (d: string, over: Partial<LogDay> = {}): LogDay => ({
-    day: d, verdict: 'done', cancelledMiss: false, isRepeat: false, repeat: [], rabt: [], review: [], hifz: [], doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, ...over });
+    day: d, verdict: 'done', cancelledMiss: false, isRepeat: false, repeat: [], rabt: [], review: [], hifz: [], doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, hifzTarget: null, ...over });
   it('filters by verdict and page', () => {
     const days = [day('1', { hifz: [9] }), day('2', { verdict: 'missed', review: [{ unit: 10 }] }), day('3')];
     expect(filterLog(days, 'all', 5).map((d) => d.day)).toEqual(['1', '2']);

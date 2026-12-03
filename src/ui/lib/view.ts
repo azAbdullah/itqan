@@ -10,15 +10,19 @@ export const VERDICT_NAME: Record<LogVerdict, string> = {
   done: 'إتمام', caught_up: 'استدراك', excused: 'إتمام بعذر', missed: 'تفريط', suspended: 'موقوف',
 };
 
-export type Tab = 'today' | 'log' | 'settings' | 'admin';
+/** Grows with every miss: 0 is calm, 4 (no chance left) is red. */
+export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
+  (4 - Math.min(4, Math.max(0, chancesLeft))) as 0 | 1 | 2 | 3 | 4;
+
+export type Tab = 'today' | 'log' | 'amount' | 'more';
 export type Phase = 'loading' | 'signin' | 'error' | 'ready';
 export type Screen =
-  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' }
+  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' }
   | { name: 'day'; day: string };
 
 export const tabOf = (s: Screen): Tab | null =>
-  s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' ? 'settings' : s.name === 'admin' ? 'admin'
-    : s.name === 'today' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
+  s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' || s.name === 'admin' ? 'more' : s.name === 'amount' ? 'amount'
+    : s.name === 'today' || s.name === 'excuses' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
 
 export function screenFor(phase: Phase, me: Me | null, hash: string): Screen {
   if (phase !== 'ready') return { name: phase };
@@ -31,6 +35,8 @@ export function screenFor(phase: Phase, me: Me | null, hash: string): Screen {
   if (day) return { name: 'day', day };
   if (hash === '#/log') return { name: 'log' };
   if (hash === '#/settings') return { name: 'settings' };
+  if (me.state === 'active' && hash === '#/amount') return { name: 'amount' };
+  if (me.state === 'active' && hash === '#/excuses') return { name: 'excuses' };
   if (me.state === 'suspended') return { name: 'suspended' };
   if (me.state === 'awaiting_approval') return { name: 'awaiting' };
   return me.today ? { name: 'today' } : { name: 'error' };
@@ -41,9 +47,11 @@ export type TodayView =
   | { kind: 'missed' }
   | { kind: 'working'; grace: boolean; remaining: WirdKind[]; waitingForComplete: boolean };
 
-export function todayView(t: Today): TodayView {
+/** `checked` is what is marked on this device and not sent yet. */
+export function todayView(t: Today, checked: (k: WirdKind) => boolean = () => false): TodayView {
   if (t.verdict === 'done' || t.verdict === 'caught_up' || t.verdict === 'excused') return { kind: 'closed', verdict: t.verdict };
   if (t.verdict === 'missed') return { kind: 'missed' };
-  const remaining = required(t).filter((k) => t.doneAt[k] === undefined && !(k === 'hifz' && t.excuseAt !== null));
-  return { kind: 'working', grace: t.isGrace, remaining, waitingForComplete: t.canComplete };
+  const open = required(t).filter((k) => t.doneAt[k] === undefined);
+  const remaining = open.filter((k) => !checked(k) && !(k === 'hifz' && t.excuseAt !== null));
+  return { kind: 'working', grace: t.isGrace, remaining, waitingForComplete: t.canComplete || (remaining.length === 0 && open.some(checked)) };
 }

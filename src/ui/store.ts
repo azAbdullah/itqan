@@ -1,8 +1,8 @@
 import type { Day } from '../domain/dates';
 import type { WirdKind } from '../domain/verdict';
-import type { Config, LogVerdict, Me, PriorRange } from '../shared/api';
+import type { Config, ExcuseKind, HifzTarget, LogVerdict, Me, PriorRange } from '../shared/api';
 import { clockOffset } from './lib/clock';
-import { pruneDrafts } from './lib/drafts';
+import { carryHifz, pruneDrafts } from './lib/drafts';
 import { call, message, type Fetch } from './lib/http';
 import { Intentions, intentionId } from './lib/intentions';
 import { parseLog } from './lib/log';
@@ -16,6 +16,10 @@ export type Write =
   | { type: 'done'; day: Day; wird: WirdKind }
   | { type: 'excuse'; day: Day; reason: string }
   | { type: 'complete'; day: Day }
+  | { type: 'finish'; day: Day; hifz: boolean; target: HifzTarget | null }
+  | { type: 'excuses'; from: Day; to: Day; kind: ExcuseKind; details: string }
+  | { type: 'endExcuse'; id: string }
+  | { type: 'undo'; day: Day }
   | { type: 'focus'; focus: Focus | null }
   | { type: 'rest' }
   | { type: 'pledge'; version: number };
@@ -53,11 +57,17 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'done': return post('/api/done', { day: w.day, wird: w.wird });
     case 'excuse': return post('/api/excuse', { day: w.day, reason: w.reason });
     case 'complete': return post('/api/complete', { day: w.day });
+    case 'finish': return post('/api/finish', { day: w.day, hifz: w.hifz, target: w.target });
+    case 'excuses': return post('/api/excuses', { from: w.from, to: w.to, kind: w.kind, details: w.details });
+    case 'undo': return post('/api/undo', { day: w.day });
+    case 'endExcuse': return post('/api/excuses/end', { id: w.id });
     case 'focus': return post('/api/focus', { focus: w.focus });
     case 'rest': return post('/api/rest', { extend: true });
     case 'pledge': return post('/api/pledge', { version: w.version });
   }
 }
+
+const closes = (w: Write): w is Extract<Write, { type: 'complete' | 'finish' }> => w.type === 'complete' || w.type === 'finish';
 
 const closedVerdict = (v: string | undefined): LogVerdict | null =>
   v === 'done' || v === 'caught_up' || v === 'excused' ? v : null;
@@ -70,6 +80,10 @@ export function isRecorded(w: Write, me: Me): boolean {
     case 'config': return me.config !== null && (Object.keys(w.config) as (keyof Config)[]).every((k) => JSON.stringify(w.config[k]) === JSON.stringify(me.config![k]));
     case 'done': return t?.day === w.day && t.doneAt[w.wird] !== undefined;
     case 'excuse': return t?.day === w.day && t.excuseAt !== null;
+    case 'excuses': return (me.excuses ?? []).some((e) => e.from === w.from && e.to === w.to && e.kind === w.kind && e.details === w.details && e.endedAt === null);
+    case 'undo': return t?.day === w.day && (t.verdict === 'open' || t.verdict === 'grace');
+    case 'endExcuse': return w.id === 'today' ? t?.excuseAt === null : !(me.excuses ?? []).some((e) => e.id === w.id && e.endedAt === null);
+    case 'finish':
     case 'complete': return t?.day === w.day && closedVerdict(t.verdict) !== null;
     case 'focus': return JSON.stringify(me.focus.next ? me.focus.next.focus : me.focus.current) === JSON.stringify(w.focus);
     case 'rest': return me.rest !== null && !me.rest.canExtend;
@@ -82,6 +96,9 @@ const SAVED: Partial<Record<Write['type'], string>> = {
   config: 'حُفظت الإعدادات على الخادم، وتسري من يوم البرنامج التالي.',
   done: 'سجّل الخادم الورد.',
   excuse: 'سُجّل العذر عن الحفظ. أكمل بقية أورادك ثم اضغط «إتمام».',
+  excuses: 'سُجّل العذر عن الحفظ. بقية الأوراد و«إتمام» مطلوبة كل يوم.',
+  endExcuse: 'أُنهي العذر، وعاد ورد الحفظ.',
+  undo: 'أُلغي الإتمام، وعاد اليوم مفتوحًا. أعد «تأكيد إتمام البرنامج» في مهلته.',
   focus: 'حفظ الخادم اختيارك، ويسري من ورد اليوم التالي.',
   rest: 'مُدّدت الفترة سبعة أيام.',
   pledge: 'وصل تعهدك إلى الخادم.',
@@ -173,7 +190,8 @@ export class AppStore {
       this.set({ notice: SAVED[w.type] ? { tone: 'ok', text: SAVED[w.type]! } : null });
       // A retry is answered with the first response, which may be old by now.
       if (retry) await this.refresh();
-      if (w.type === 'complete') await this.closed(w.day);
+      if (closes(w)) await this.closed(w.day);
+      if (w.type === 'undo') this.set({ result: null });
       return true;
     }
     if (reply.kind === 'refused') {
@@ -195,10 +213,10 @@ export class AppStore {
     if (isRecorded(w, now)) {
       this.intentions.clear();
       this.set({ unclear: null, notice: { tone: 'ok', text: 'تأكد من الخادم أن طلبك مُسجّل.' } });
-      if (w.type === 'complete') await this.closed(w.day);
+      if (closes(w)) await this.closed(w.day);
       return true;
     }
-    if (w.type === 'complete' && now.today?.day !== w.day) {
+    if (closes(w) && now.today?.day !== w.day) {
       // The day is over either way; only the log can say how it ended.
       this.intentions.clear();
       this.set({ unclear: null });
@@ -260,6 +278,7 @@ export class AppStore {
     if (switched) this.intentions.clear();
     const savedAt = this.deps.now();
     saveMe(this.deps.local, { me, savedAt, offset });
+    if (me.today) carryHifz(this.deps.local, userId(me), me.today);
     if (me.today) pruneDrafts(this.deps.local, userId(me), me.today.day);
     this.set({ phase: 'ready', me, live: true, savedAt, offset, ...(switched ? { unclear: null, result: null, notice: null } : {}) });
   }

@@ -65,6 +65,10 @@ export const ENDPOINTS: Endpoint[] = [
       return s.finish(parseDayField(b.day), b.hifz, parseTarget(b.target), now);
     },
   },
+  {
+    method: 'POST', path: '/api/undo', states: ['active'], fields: ['day'], keyed: true,
+    action: (s, b, now) => s.undo(parseDayField(b.day), now),
+  },
   { method: 'GET', path: '/api/excuses', states: READERS, handle: excuses },
   {
     method: 'POST', path: '/api/excuses', states: ['active'], fields: ['from', 'to', 'kind', 'details'], keyed: true,
@@ -205,6 +209,7 @@ function parseTarget(value: unknown): HifzTarget | null {
 
 function parseReason(value: unknown, max = 300): string {
   if (typeof value !== 'string') throw new HttpError('bad_request');
+  if (value.includes(' ')) throw new HttpError('bad_request'); // SQLite's length() stops there
   const reason = value.replace(/\s+/g, ' ').trim();
   if (reason.length < 1 || reason.length > max) throw new HttpError('bad_request');
   return reason;

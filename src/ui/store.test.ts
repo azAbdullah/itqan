@@ -2,16 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { Me, Today } from '../shared/api';
 import { addCount, loadDraft } from './lib/drafts';
 import { loadMe, memoryStore } from './lib/storage';
-import { AppStore, type Write } from './store';
+import { AppStore, isRecorded, type Write } from './store';
 
 const today = (over: Partial<Today> = {}): Today => ({
   day: '2026-12-02', verdict: 'open', isGrace: false, isRepeat: false, fajr: 9e6, dhuhr: 9.9e6, repeat: [1, 2], rabt: [], review: [],
-  hifz: [3, 4], doneAt: {}, excuseAt: null, canExcuse: false, canComplete: true, ...over,
+  hifz: [3, 4], doneAt: {}, excuseAt: null, excuseReason: null, canExcuse: false, canComplete: true, canUndo: false, ...over,
 });
 const me = (over: Partial<Me> = {}): Me => ({
   serverNow: 5000, csrf: 'token', name: 'n', email: 'a@x.test', isAdmin: false, state: 'active', config: null, today: today(),
   misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0,
-  focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, rest: null, ...over,
+  focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, rest: null, excuses: [], timeZone: null, hijriShift: 0, ...over,
 });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const DONE: Write = { type: 'done', day: '2026-12-02', wird: 'hifz' };
@@ -174,4 +174,13 @@ describe('completing', () => {
     await t.store.write(COMPLETE);
     expect(t.store.state.offset).toBe(4000);
   });
+});
+
+it('proves a finish, an undo and an ended excuse only from the server data', () => {
+  const w: Write = { type: 'finish', day: '2026-12-02', hifz: true, target: 40 };
+  expect(isRecorded(w, me({ today: today() }))).toBe(false);
+  expect(isRecorded(w, me({ today: today({ verdict: 'done' }) }))).toBe(true);
+  expect(isRecorded({ type: 'undo', day: '2026-12-02' }, me({ today: today({ verdict: 'done' }) }))).toBe(false);
+  expect(isRecorded({ type: 'undo', day: '2026-12-02' }, me({ today: today() }))).toBe(true);
+  expect(isRecorded({ type: 'endExcuse', id: 'today' }, me({ today: today({ excuseAt: 5 }) }))).toBe(false);
 });

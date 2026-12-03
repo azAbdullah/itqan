@@ -50,6 +50,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
   let config: Me['config'] = state === 'setup' ? null
     : { cityId: 'makkah', method: 'UmmAlQura', fajrAdjust: 0, dhuhrAdjust: 0, dailyUnits: 2 };
   let focus: Me['focus'] = { current: null, leftPages: 0, next: null, halfPage: null, canChange: true };
+  const excuses: Me['excuses'] = [];
   const log: LogDay[] = Array.from({ length: 45 }, (_, i) => {
     const verdict = (['done', 'caught_up', 'excused', 'missed', 'suspended'] as LogVerdict[])[i % 5]!;
     const at = base - (i + 1) * 24 * HOUR;
@@ -57,7 +58,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
       day: addDays(day, -1 - i), verdict, cancelledMiss: i === 3, isRepeat: i % 5 === 4,
       repeat: [100 - i, 101 - i], rabt: span(20, 40), review: i === 5 ? tahzib(1) : span(1, 4).map((unit) => ({ unit })), hifz: [102 - i, 103 - i],
       doneAt: verdict === 'missed' ? { repeat: at } : { repeat: at, rabt: at, review: at, ...(verdict === 'excused' ? {} : { hifz: at }) },
-      excuseAt: verdict === 'excused' ? at : null, excuseReason: verdict === 'excused' ? 'سبب تجريبي' : null, completedAt: ['done', 'caught_up', 'excused'].includes(verdict) ? at : null,
+      excuseAt: verdict === 'excused' ? at : null, excuseReason: verdict === 'excused' ? 'سبب تجريبي' : null, completedAt: ['done', 'caught_up', 'excused'].includes(verdict) ? at : null, hifzTarget: verdict === 'done' ? 40 : null,
     };
   });
 
@@ -68,14 +69,14 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
       serverNow: now, csrf: 'mock', name: 'مستخدم تجريبي', email: 'mock@example.test', isAdmin: false, state: account, config,
       today: account !== 'active' ? null : {
         day, verdict: judge(lists, p, b, now), isGrace: now >= b.fajr, isRepeat: state === 'repeat', fajr: b.fajr, dhuhr: b.dhuhr, ...lists,
-        doneAt: { ...p.doneAt }, excuseAt: p.excuseAt ?? null, canExcuse: canExcuse(lists, p, b, now),
-        canComplete: p.completedAt === undefined && canComplete(lists, p, b, now),
+        doneAt: { ...p.doneAt }, excuseAt: p.excuseAt ?? null, excuseReason: p.excuseAt === undefined ? null : 'سفر: تجربة', canExcuse: canExcuse(lists, p, b, now),
+        canComplete: p.completedAt === undefined && canComplete(lists, p, b, now), canUndo: p.completedAt !== undefined && now < b.fajr,
       },
-      misses: account === 'active' || account === 'setup' ? [] : [1, 3, 5, 8, 9].map((n) => addDays(day0, -n)),
-      chancesLeft: account === 'active' ? 4 : 0, suspendedSince: account === 'suspended' || account === 'awaiting_approval' ? addDays(day0, -1) : null,
+      misses: account === 'active' && q.get('misses') ? Array.from({ length: Number(q.get('misses')) }, (_, i) => addDays(day0, -i - 2)) : account === 'active' || account === 'setup' ? [] : [1, 3, 5, 8, 9].map((n) => addDays(day0, -n)),
+      chancesLeft: account === 'active' ? 4 - Number(q.get('misses') ?? 0) : 0, suspendedSince: account === 'suspended' || account === 'awaiting_approval' ? addDays(day0, -1) : null,
       pledge: account === 'suspended' && state !== 'nopledge' ? { version: 1, text: 'نص تعهد تجريبي.\nسطر ثانٍ من النص.' } : null,
       announcement: state === 'announcement' ? 'إعلان تجريبي <b>نص فقط</b>' : null, memorizedUnits: 100,
-      focus, rest: null,
+      focus, rest: null, excuses: excuses.filter((e) => e.endedAt === null), timeZone: 'Africa/Cairo', hijriShift: 0,
     };
   };
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -88,12 +89,21 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
       case '/api/config': config = body as unknown as Me['config']; break;
       case '/api/done': if (body.day !== day) return refuse('closed', 409); p.doneAt[body.wird as keyof typeof lists] = now; break;
       case '/api/excuse': if (!canExcuse(lists, p, b, now)) return refuse('excuse_not_allowed', 409); p.excuseAt = now; break;
+      case '/api/excuses': {
+        excuses.push({ id: String(excuses.length), from: body.from as string, to: body.to as string, last: body.to as string, kind: body.kind as 'travel', details: String(body.details), endedAt: null });
+        if (body.from === day) p.excuseAt = now;
+        break;
+      }
+      case '/api/excuses/end': { const e = excuses.find((x) => x.id === body.id); if (e) { e.endedAt = now; e.last = addDays(day, -1); } delete p.excuseAt; break; }
+      case '/api/finish':
+        for (const k of Object.keys(lists) as (keyof typeof lists)[]) if (lists[k].length && (k !== 'hifz' || body.hifz)) p.doneAt[k] ??= now;
+      // falls through
       case '/api/complete': {
         if (!canComplete(lists, p, b, now)) return refuse('not_complete', 409);
         p.completedAt = now;
         const verdict = judge(lists, p, b, now);
         if (now >= b.fajr) {
-          log.unshift({ day, verdict: verdict as LogVerdict, cancelledMiss: false, isRepeat: false, ...lists, doneAt: { ...p.doneAt }, excuseAt: p.excuseAt ?? null, excuseReason: null, completedAt: now });
+          log.unshift({ day, verdict: verdict as LogVerdict, cancelledMiss: false, isRepeat: false, ...lists, doneAt: { ...p.doneAt }, excuseAt: p.excuseAt ?? null, excuseReason: null, completedAt: now, hifzTarget: 40 });
           day = addDays(day, 1);
           b = bounds(false);
           p.doneAt = {}; delete p.completedAt; delete p.excuseAt;
@@ -101,6 +111,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
         }
         break;
       }
+      case '/api/undo': delete p.completedAt; p.doneAt = {}; break;
       case '/api/focus': focus = { ...focus, next: { focus: body.focus as NonNullable<Me['focus']['next']>['focus'] } }; break;
       case '/api/pledge': account = 'awaiting_approval'; break;
       case '/auth/logout': signedIn = false; return new Response(null, { status: 204 });
@@ -121,6 +132,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
     }
     if (u.pathname === '/api/me') return json(me());
     if (u.pathname === '/api/cities') return json([{ id: 'makkah', name: 'مكة المكرمة', method: 'UmmAlQura' }, { id: 'cairo', name: 'القاهرة', method: 'Egyptian' }]);
+    if (u.pathname === '/api/excuses') return json({ excuses: [...excuses].reverse() });
     if (u.pathname === '/api/export') return json({ mock: true });
     if (u.pathname === '/api/log') {
       const before = u.searchParams.get('before');

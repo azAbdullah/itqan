@@ -16,7 +16,7 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D, reason: 'سفر' }],
   ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }], ['POST', '/api/rest', { extend: true }],
   ['POST', '/api/finish', { day: D, hifz: true, target: 40 }], ['POST', '/api/excuses', { from: D, to: D, kind: 'travel', details: 'سفر' }],
-  ['POST', '/api/excuses/end', { id: 'x' }],
+  ['POST', '/api/excuses/end', { id: 'x' }], ['POST', '/api/undo', { day: D }],
   ['POST', '/api/admin/invite', { email: 'z@x.test', action: 'add', reason: 'r' }], ['POST', '/api/admin/user', { userId: 'x', action: 'suspend', reason: 'r' }],
   ['POST', '/api/admin/cancel', { userId: 'x', day: D, reason: 'r' }], ['POST', '/api/admin/publish', { kind: 'hijri', value: 0, reason: 'r' }],
   ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
@@ -93,6 +93,7 @@ describe('one user cannot reach another', () => {
     const before = dump(w, a.id);
 
     for (const [m, p, body] of WRITES) {
+      w.now += 20_000; // within the calls allowed in a minute
       // A's id anywhere is refused, and without it B acts on B alone.
       for (const id of ['userId', 'user_id', 'sub', 'email']) {
         // Naming a target is part of the admin routes, which refuse anyone else.
