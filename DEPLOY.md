@@ -9,7 +9,7 @@
 - [ ] عدم طلب بطاقة عند إنشاء حساب Cloudflare على الخطة المجانية.
 
 ## 1. Cloudflare
-1. أنشئ حسابًا بنفسك، ثم في المشروع: `npx.cmd wrangler login --scopes account:read user:read workers_scripts:write d1:write` (لا تستعمل `login` وحده: يمنح الفوترة).
+1. أنشئ حسابًا بنفسك، ثم في المشروع: `npx.cmd wrangler login --scopes account:read user:read workers_scripts:write d1:write` .
 2. `npx wrangler d1 create itqan`، وضع `database_id` الناتج في `wrangler.toml`.
 3. اختر اسم العنوان: `https://<الاسم>.<حسابك>.workers.dev`.
 
