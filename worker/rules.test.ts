@@ -868,7 +868,7 @@ describe('log and export', () => {
     } while (next);
     expect(seen).toEqual([...Array(50)].map((_, i) => after(49 - i)));
     const first = (await u.get('/api/log')).body.days[0];
-    expect(Object.keys(first).sort()).toEqual(['cancelledMiss', 'completedAt', 'day', 'doneAt', 'excuseAt', 'excuseReason', 'hifz', 'isRepeat', 'rabt', 'repeat', 'review', 'verdict']);
+    expect(Object.keys(first).sort()).toEqual(['cancelledMiss', 'completedAt', 'day', 'doneAt', 'excuseAt', 'excuseReason', 'hifz', 'hifzTarget', 'isRepeat', 'rabt', 'repeat', 'review', 'verdict']);
   });
 
   it('exports everything, across pages', async () => {

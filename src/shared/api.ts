@@ -28,6 +28,7 @@ export interface Today {
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
   doneAt: Partial<Record<WirdKind, number>>;
   excuseAt: number | null;
+  excuseReason: string | null;
   canExcuse: boolean;
   canComplete: boolean;
 }
@@ -70,6 +71,17 @@ export interface FocusState {
   canChange: boolean;
 }
 
+export type ExcuseKind = 'illness' | 'travel' | 'exams' | 'other';
+/** Lifts hifz only, from one day to another, both included. */
+export interface Excuse {
+  id: string; from: Day; to: Day;
+  /** The last day it covers; earlier than `to` when it was ended early. */
+  last: Day;
+  kind: ExcuseKind; details: string; endedAt: number | null;
+}
+/** 40 repetitions for a new page, 30 for an old weak one. */
+export type HifzTarget = 30 | 40;
+
 export type AccountState = 'setup' | 'active' | 'suspended' | 'awaiting_approval' | 'revoked';
 
 export interface Me {
@@ -86,6 +98,11 @@ export interface Me {
   memorizedUnits: number;
   focus: FocusState;
   rest: RestState | null;
+  /** Running and coming excuses. */
+  excuses: Excuse[];
+  /** For the clock and the dates on screen; null before setup. */
+  timeZone: string | null;
+  hijriShift: -1 | 0 | 1;
 }
 
 export type LogVerdict = 'done' | 'caught_up' | 'excused' | 'missed' | 'suspended';
@@ -93,6 +110,7 @@ export interface LogDay {
   day: Day; verdict: LogVerdict; cancelledMiss: boolean; isRepeat: boolean;
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
   doneAt: Partial<Record<WirdKind, number>>; excuseAt: number | null; excuseReason: string | null; completedAt: number | null;
+  hifzTarget: HifzTarget | null;
 }
 
 export type ErrorCode = 'unauthenticated' | 'not_invited' | 'forbidden' | 'bad_request'
@@ -105,7 +123,13 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/config   Config            -> Me (from the next program day)
  * POST   /api/done     {day, wird}       -> Me (day must be the open one, else closed)
  * POST   /api/excuse   {day, reason}     -> Me (marks hifz excused; does not close the day)
- * POST   /api/complete {day}             -> Me (the only call that closes a day)
+ * POST   /api/finish   {day, hifz, target} -> Me (records every wird left and closes the day in one call;
+ *        hifz is false only on an excused day, target is 30 or 40 with hifz and null without)
+ * POST   /api/complete {day}             -> Me (the same for a day whose wirds are recorded; kept for older pages)
+ * POST   /api/excuses  {from, to, kind, details} -> Me (from the open day on; lifts hifz only)
+ * POST   /api/excuses/end {id}           -> Me (the days not opened yet are no longer excused)
+ * GET    /api/excuses                    -> {excuses: Excuse[]} (newest first)
+ * GET    /api/cities                     -> the cities (public)
  * POST   /api/focus    {focus}          -> Me (from the next fresh day; null is page order)
  * POST   /api/rest     {extend: true}   -> Me (seven more days without hifz)
  * POST   /api/pledge   {version}         -> Me (awaits admin approval)
@@ -127,6 +151,8 @@ export interface ApiError { error: ErrorCode }
 export interface DoneBody { day: Day; wird: WirdKind }
 export interface ExcuseBody { day: Day; reason: string }
 export interface CompleteBody { day: Day }
+export interface FinishBody { day: Day; hifz: boolean; target: HifzTarget | null }
+export interface ExcusesBody { from: Day; to: Day; kind: ExcuseKind; details: string }
 export interface ImportBody { config: Config; source: string; rows: LegacyRow[] }
 export interface FocusBody { focus: Focus | null }
 export interface PledgeBody { version: number }

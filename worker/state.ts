@@ -2,9 +2,9 @@ import { boundsOf, hijriMonth, programDay, type Bounds, type Place } from '../sr
 import { addDays, daysBetween, type Day } from '../src/domain/dates';
 import { focusPages, type Focus } from '../src/domain/quran';
 import { LONG_SUSPENSION_DAYS, REST_DAYS, standing, type Standing, type StandingEvent } from '../src/domain/standing';
-import { canComplete, canExcuse, judge, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
+import { canComplete, canExcuse, judge, required, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
 import { freshAssignment, memorize, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, FocusState, LegacyRow, LogVerdict, Me, RestState, Today } from '../src/shared/api';
+import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzTarget, LegacyRow, LogVerdict, Me, RestState, Today } from '../src/shared/api';
 import type { User } from './authorize';
 import { cityById } from './cities';
 import { HttpError } from './env';
@@ -23,18 +23,22 @@ export interface DayRow {
   completedAt: number | null;
   verdict: LogVerdict | null;
   closedAt: number | null;
+  hifzTarget: HifzTarget | null;
 }
 
 export interface DayRecord {
   day: Day; start_at: number | null; fajr_at: number | null; dhuhr_at: number | null; is_repeat: number;
   assignment: string; done_at: string; excuse_at: number | null; excuse_reason: string | null; completed_at: number | null;
-  verdict: LogVerdict | null; closed_at: number | null;
+  verdict: LogVerdict | null; closed_at: number | null; hifz_target: HifzTarget | null;
+}
+export interface ExcuseRecord {
+  id: string; from_day: Day; to_day: Day; last_day: Day; kind: ExcuseKind; details: string; ended_at: number | null;
 }
 interface PlanRecord {
   version: number; memorized_count: number; pending_repeat: string; cycle: string | null;
   city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
   focus: string | null; focus_started: number; focus_left: number; next_focus: string | null; half_page: number | null;
-  rest_until: Day | null; restart_on: Day | null;
+  rest_until: Day | null; restart_on: Day | null; excuses: string;
 }
 export interface EventRecord { kind: string; day: Day }
 type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed' | 'suspension_started' | 'pledged'
@@ -42,6 +46,12 @@ type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed
   | 'rest_started' | 'rest_extended';
 interface NewEvent { at: number; kind: EventKind; day: Day; data: unknown }
 export interface Remembered { request_hash: string; status: number; response: string }
+
+export const toExcuse = (r: ExcuseRecord): Excuse => ({
+  id: r.id, from: r.from_day, to: r.to_day, last: r.last_day, kind: r.kind, details: r.details, endedAt: r.ended_at,
+});
+const EXCUSE_NAME: Record<ExcuseKind, string> = { illness: 'مرض', travel: 'سفر', exams: 'اختبارات', other: 'أخرى' };
+const reasonOf = (e: Excuse): string => `${EXCUSE_NAME[e.kind]}: ${e.details}`;
 
 const months = new Map<string, string>();
 export function monthOf(day: Day, shift: -1 | 0 | 1): string {
@@ -69,6 +79,7 @@ export function parseDay(r: DayRecord): DayRow {
     bounds: r.start_at === null || r.fajr_at === null || r.dhuhr_at === null ? null
       : { start: r.start_at, fajr: r.fajr_at, dhuhr: r.dhuhr_at },
     excuseAt: r.excuse_at, excuseReason: r.excuse_reason, completedAt: r.completed_at, verdict: r.verdict, closedAt: r.closed_at,
+    hifzTarget: r.hifz_target,
   };
 }
 
@@ -91,20 +102,28 @@ export class UserState {
   private memorizedMap: Map<Unit, Day | null> | null = null;
   private newImport: { id: string; source: string; fingerprint: string; at: number; rows: LegacyRow[] } | null = null;
 
+  private newExcuse: Excuse | null = null;
+  private newExcuseAt = 0;
+  private endedExcuse: Excuse | null = null;
+
   private constructor(
     private readonly db: D1Database, private readonly userId: string, private readonly plan: PlanRecord,
     public last: DayRow | null, private readonly configs: { effective: Day; config: Config }[],
     private events: StandingEvent[], private readonly shift: -1 | 0 | 1,
     private readonly pauses: { started_at: number; ended_at: number | null }[],
     private readonly announcement: string | null, private readonly pledgeText: { version: number; text: string } | null,
-    public readonly remembered: Remembered | null,
+    public readonly remembered: Remembered | null, private readonly excuses: Excuse[],
   ) {}
 
   /** Null when the account no longer exists. */
   static async load(db: D1Database, userId: string, key: string): Promise<UserState | null> {
     const q = (sql: string, ...args: unknown[]) => db.prepare(sql).bind(...args);
     const rows = (await db.batch<unknown>([
-      q('SELECT * FROM plan_state WHERE user_id = ?', userId),
+      // The running and coming excuses come with it: a query of their own would pass the cron's limit.
+      q(`SELECT *, (SELECT json_group_array(json_object('id', id, 'from', from_day, 'to', to_day, 'last', last_day,
+             'kind', kind, 'details', details, 'endedAt', ended_at)) FROM excuses WHERE user_id = ?1 AND last_day >=
+             ifnull((SELECT max(day) FROM days WHERE user_id = ?1), '')) AS excuses
+           FROM plan_state WHERE user_id = ?1`, userId),
       q('SELECT * FROM days WHERE user_id = ? ORDER BY day DESC LIMIT 1', userId),
       // Every config from the one in force on the last settled day.
       q(`SELECT effective_day, config FROM configs WHERE user_id = ?1 AND effective_day >= ifnull(
@@ -130,7 +149,7 @@ export class UserState {
       rows[8] as { started_at: number; ended_at: number | null }[],
       (rows[4]![0] as { text: string } | undefined)?.text ?? null,
       (rows[5]![0] as { version: number; text: string } | undefined) ?? null,
-      (rows[7]![0] as Remembered | undefined) ?? null);
+      (rows[7]![0] as Remembered | undefined) ?? null, (JSON.parse(plan.excuses) as Excuse[]).sort((a, b) => (a.from < b.from ? -1 : 1)));
   }
 
   // --- time and standing ---
@@ -241,9 +260,11 @@ export class UserState {
       this.plan.pending_repeat = JSON.stringify([...fresh.plan.pendingRepeat]);
       this.plan.cycle = JSON.stringify(fresh.plan.cycle);
     }
+    const bounds = boundsOf(day, this.place(day));
+    const excuse = assignment.hifz.length ? this.excuses.find((e) => e.from <= day && day <= e.last) : undefined;
     return {
-      day, bounds: boundsOf(day, this.place(day)), isRepeat, assignment,
-      doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, verdict: null, closedAt: null,
+      day, bounds, isRepeat, assignment, doneAt: {}, excuseAt: excuse ? bounds.start : null,
+      excuseReason: excuse ? reasonOf(excuse) : null, completedAt: null, verdict: null, closedAt: null, hifzTarget: null,
     };
   }
 
@@ -261,7 +282,7 @@ export class UserState {
     const isRepeat = this.leavesWird(last);
     return {
       day, bounds: null, isRepeat, assignment: isRepeat ? await this.waiting(last) : { repeat: [], rabt: [], review: [], hifz: [] },
-      doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, verdict: 'suspended', closedAt: now,
+      doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, verdict: 'suspended', closedAt: now, hifzTarget: null,
     };
   }
 
@@ -462,11 +483,15 @@ export class UserState {
     const row = this.openRow(day);
     if (!row.assignment[wird].length) throw new HttpError('bad_request');
     if (row.doneAt[wird] !== undefined) return;
+    this.record(now, 'done', day, { wird });
+    await this.mark(row, wird, now);
+  }
+
+  private async mark(row: DayRow, wird: WirdKind, now: number): Promise<void> {
     row.doneAt = { ...row.doneAt, [wird]: now };
     this.touch(row);
-    const on = this.programDay(now);
-    this.record(now, 'done', day, { wird });
     if (wird !== 'hifz') return;
+    const on = this.programDay(now);
     const known = await this.memorizedAmong(row.assignment.hifz);
     const units = row.assignment.hifz.filter((u) => !known.has(u));
     const after = memorize({
@@ -478,7 +503,57 @@ export class UserState {
       this.newMemorized.push({ unit, on });
       this.memorizedMap?.set(unit, on);
     }
-    this.advanceFocus(units, day, now);
+    this.advanceFocus(units, row.day, now);
+  }
+
+  /** The marks are kept on the device until now: this records all of them and closes the day. */
+  async finish(day: Day, hifz: boolean, target: HifzTarget | null, now: number): Promise<void> {
+    const row = this.openRow(day);
+    const left = required(row.assignment).filter((k) => row.doneAt[k] === undefined);
+    const withHifz = hifz && left.includes('hifz');
+    if (hifz !== withHifz || (target !== null) !== withHifz) throw new HttpError('bad_request');
+    const kinds = left.filter((k) => k !== 'hifz' || hifz);
+    const doneAt = { ...row.doneAt, ...Object.fromEntries(kinds.map((k) => [k, now])) };
+    if (!canComplete(row.assignment, { ...this.progress(row), doneAt }, row.bounds!, now)) throw new HttpError('not_complete');
+    for (const k of kinds) await this.mark(row, k, now);
+    if (withHifz) row.hifzTarget = target;
+    this.complete(day, now);
+  }
+
+  /** From the open day, or the next one, to any later day; never for a closed day. */
+  async excuseRange(from: Day, to: Day, kind: ExcuseKind, details: string, now: number): Promise<void> {
+    const open = this.last && this.last.verdict === null ? this.last : null;
+    const first = open ? open.day : this.last ? addDays(this.last.day, 1) : this.programDay(now);
+    if (to < from || from < first) throw new HttpError('bad_request');
+    if (this.excuses.some((e) => e.from <= e.last && e.from <= to && from <= e.last)) throw new HttpError('conflict');
+    const marks = open !== null && open.day === from && canExcuse(open.assignment, this.progress(open), open.bounds!, now);
+    // An excuse for today alone must change something.
+    if (open?.day === from && from === to && !marks) throw new HttpError('excuse_not_allowed');
+    await this.limitChanges('excused', now);
+    const excuse: Excuse = { id: crypto.randomUUID(), from, to, last: to, kind, details, endedAt: null };
+    this.newExcuse = excuse;
+    this.newExcuseAt = now;
+    this.excuses.push(excuse);
+    if (marks) {
+      open.excuseAt = now;
+      open.excuseReason = reasonOf(excuse);
+      this.touch(open);
+    }
+    this.record(now, 'excused', from, { from, to, kind, details });
+  }
+
+  async endExcuse(id: string, now: number): Promise<void> {
+    const excuse = this.excuses.find((e) => e.id === id);
+    if (!excuse || excuse.endedAt !== null) throw new HttpError('conflict');
+    // The days already opened keep their excuse.
+    const kept = this.last ? this.last.day : addDays(this.programDay(now), -1);
+    const last = kept < excuse.from ? addDays(excuse.from, -1) : kept;
+    if (last >= excuse.last) throw new HttpError('conflict');
+    await this.limitChanges('excused', now);
+    excuse.last = last;
+    excuse.endedAt = now;
+    this.endedExcuse = excuse;
+    this.record(now, 'excused', this.last?.day ?? this.programDay(now), { ended: id, last });
   }
 
   excuse(day: Day, reason: string, now: number): void {
@@ -569,7 +644,7 @@ export class UserState {
     return {
       day: row.day, verdict, isGrace: verdict === 'grace', isRepeat: row.isRepeat,
       fajr: row.bounds.fajr, dhuhr: row.bounds.dhuhr, ...row.assignment,
-      doneAt: row.doneAt, excuseAt: row.excuseAt,
+      doneAt: row.doneAt, excuseAt: row.excuseAt, excuseReason: row.excuseReason,
       canExcuse: open && canExcuse(row.assignment, p, row.bounds, now),
       canComplete: open && canComplete(row.assignment, p, row.bounds, now),
     };
@@ -585,6 +660,8 @@ export class UserState {
       misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,
       pledge: stopped ? this.pledgeText : null,
       announcement: this.announcement, memorizedUnits: this.plan.memorized_count, focus: this.focusState(), rest: this.rest(now),
+      excuses: this.excuses.filter((e) => e.from <= e.last),
+      timeZone: this.configs.length ? this.place(this.last?.day ?? this.programDay(now)).timeZone : null, hijriShift: this.shift,
     };
   }
 
@@ -616,18 +693,18 @@ export class UserState {
     }
     const row = this.changedDay;
     if (row) {
-      batch.push(q(`UPDATE days SET done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?
+      batch.push(q(`UPDATE days SET done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?, hifz_target = ?
           WHERE user_id = ? AND day = ?`,
-        JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, id, row.day));
+        JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, row.hifzTarget, id, row.day));
     }
     // One statement per table, however many rows: D1 limits the queries of one invocation.
     if (this.newDays.length) {
       batch.push(q(`INSERT INTO days (user_id, day, start_at, fajr_at, dhuhr_at, is_repeat, assignment, done_at,
-            excuse_at, completed_at, verdict, closed_at)
+            excuse_at, excuse_reason, completed_at, verdict, closed_at, hifz_target)
           SELECT ?, json_extract(value, '$.day'), json_extract(value, '$.bounds.start'), json_extract(value, '$.bounds.fajr'),
             json_extract(value, '$.bounds.dhuhr'), json_extract(value, '$.isRepeat'), json_extract(value, '$.assignment'),
-            json_extract(value, '$.doneAt'), json_extract(value, '$.excuseAt'), json_extract(value, '$.completedAt'),
-            json_extract(value, '$.verdict'), json_extract(value, '$.closedAt') FROM json_each(?)`,
+            json_extract(value, '$.doneAt'), json_extract(value, '$.excuseAt'), json_extract(value, '$.excuseReason'), json_extract(value, '$.completedAt'),
+            json_extract(value, '$.verdict'), json_extract(value, '$.closedAt'), json_extract(value, '$.hifzTarget') FROM json_each(?)`,
         id, JSON.stringify(this.newDays)));
     }
     if (this.newEvents.length) {
@@ -647,6 +724,16 @@ export class UserState {
         i.id, id, i.source, i.fingerprint, i.at));
       batch.push(q(`INSERT INTO legacy (import_id, row_no, user_id, day, data)
           SELECT ?, key, ?, json_extract(value, '$.day'), value FROM json_each(?)`, i.id, id, JSON.stringify(i.rows)));
+    }
+    if (this.newExcuse) {
+      const e = this.newExcuse;
+      batch.push(q(`INSERT INTO excuses (id, user_id, from_day, to_day, last_day, kind, details, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        e.id, id, e.from, e.to, e.last, e.kind, e.details, this.newExcuseAt));
+    }
+    if (this.endedExcuse) {
+      batch.push(q('UPDATE excuses SET last_day = ?, ended_at = ? WHERE id = ? AND user_id = ?',
+        this.endedExcuse.last, this.endedExcuse.endedAt, this.endedExcuse.id, id));
     }
     if (this.newConfig) {
       batch.push(q(`INSERT INTO configs (user_id, effective_day, config, created_at) VALUES (?, ?, ?, ?)

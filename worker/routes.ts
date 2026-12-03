@@ -3,18 +3,19 @@ import type { Day } from '../src/domain/dates';
 import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
 import { WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, LegacyRow, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
+import type { AccountState, Config, ExcuseKind, HifzTarget, LegacyRow, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
 import * as admin from './admin';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
 import { HttpError, json, sha256, type Deps, type Env } from './env';
-import { isRetryable, parseDay, UserState, type DayRecord } from './state';
+import { isRetryable, parseDay, toExcuse, UserState, type DayRecord, type ExcuseRecord } from './state';
 
 const CITY_INTERVAL = 7 * 86_400_000;
 const LOG_PAGE = 30;
 const EXPORT_PAGE = 300;
 const ATTEMPTS = 4;
 
+const EXCUSES: readonly ExcuseKind[] = ['illness', 'travel', 'exams', 'other'];
 const READERS: AccountState[] = ['setup', 'active', 'suspended', 'awaiting_approval'];
 const EVERYONE: AccountState[] = [...READERS, 'revoked'];
 
@@ -56,6 +57,26 @@ export const ENDPOINTS: Endpoint[] = [
   {
     method: 'POST', path: '/api/complete', states: ['active'], fields: ['day'], keyed: true,
     action: (s, b, now) => s.complete(parseDayField(b.day), now),
+  },
+  {
+    method: 'POST', path: '/api/finish', states: ['active'], fields: ['day', 'hifz', 'target'], keyed: true,
+    action: (s, b, now) => {
+      if (typeof b.hifz !== 'boolean') throw new HttpError('bad_request');
+      return s.finish(parseDayField(b.day), b.hifz, parseTarget(b.target), now);
+    },
+  },
+  { method: 'GET', path: '/api/excuses', states: READERS, handle: excuses },
+  {
+    method: 'POST', path: '/api/excuses', states: ['active'], fields: ['from', 'to', 'kind', 'details'], keyed: true,
+    action: (s, b, now) => s.excuseRange(parseDayField(b.from), parseDayField(b.to),
+      oneOf(b.kind, EXCUSES), parseReason(b.details, 280), now),
+  },
+  {
+    method: 'POST', path: '/api/excuses/end', states: ['active'], fields: ['id'], keyed: true,
+    action: (s, b, now) => {
+      if (typeof b.id !== 'string') throw new HttpError('bad_request');
+      return s.endExcuse(b.id, now);
+    },
   },
   {
     method: 'POST', path: '/api/focus', states: ['active'], fields: ['focus'], keyed: true,
@@ -177,10 +198,15 @@ function parseRange(value: unknown): PriorRange {
   return { fromPage, toPage: integer(range.toPage, fromPage, PAGES) };
 }
 
-function parseReason(value: unknown): string {
+function parseTarget(value: unknown): HifzTarget | null {
+  if (value !== null && value !== 30 && value !== 40) throw new HttpError('bad_request');
+  return value;
+}
+
+function parseReason(value: unknown, max = 300): string {
   if (typeof value !== 'string') throw new HttpError('bad_request');
   const reason = value.replace(/\s+/g, ' ').trim();
-  if (reason.length < 1 || reason.length > 300) throw new HttpError('bad_request');
+  if (reason.length < 1 || reason.length > max) throw new HttpError('bad_request');
   return reason;
 }
 
@@ -234,6 +260,12 @@ async function legacy(env: Env, { session }: Authorized): Promise<Response> {
   return json(`{"rows":[${results.map((r) => r.data).join(',')}]}`);
 }
 
+async function excuses(env: Env, { session }: Authorized): Promise<Response> {
+  const { results } = await env.DB.prepare('SELECT * FROM excuses WHERE user_id = ? ORDER BY from_day DESC, created_at DESC LIMIT 200')
+    .bind(session.user.id).all<ExcuseRecord>();
+  return json({ excuses: results.map(toExcuse) });
+}
+
 async function log(env: Env, { session }: Authorized, url: URL): Promise<Response> {
   const raw = url.searchParams.getAll('before');
   if (raw.length > 1) throw new HttpError('bad_request');
@@ -250,6 +282,7 @@ async function log(env: Env, { session }: Authorized, url: URL): Promise<Respons
     return {
       day: d.day, verdict: d.verdict as LogVerdict, cancelledMiss: d.verdict === 'missed' && gone.has(d.day),
       isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, excuseAt: d.excuseAt, excuseReason: d.excuseReason, completedAt: d.completedAt,
+      hifzTarget: d.hifzTarget,
     };
   });
   return json({ days: page, next: days!.results.length > LOG_PAGE ? page[page.length - 1]!.day : null });
@@ -267,7 +300,10 @@ async function exportAll(env: Env, { session }: Authorized, _url: URL, now: numb
       `'unit', unit, 'onDay', on_day`)],
     ['days', list('SELECT *, day AS cursor FROM days WHERE user_id = ?1 AND day > ?2 ORDER BY day LIMIT ?3',
       `'day', day, 'start', start_at, 'fajr', fajr_at, 'dhuhr', dhuhr_at, 'isRepeat', is_repeat, 'assignment', json(assignment),
-       'doneAt', json(done_at), 'excuseAt', excuse_at, 'excuseReason', excuse_reason, 'completedAt', completed_at, 'verdict', verdict, 'closedAt', closed_at`)],
+       'doneAt', json(done_at), 'excuseAt', excuse_at, 'excuseReason', excuse_reason, 'completedAt', completed_at, 'verdict', verdict, 'closedAt', closed_at,
+       'hifzTarget', hifz_target`)],
+    ['excuses', list('SELECT *, id AS cursor FROM excuses WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3',
+      `'id', id, 'from', from_day, 'to', to_day, 'last', last_day, 'kind', kind, 'details', details, 'createdAt', created_at, 'endedAt', ended_at`)],
     ['events', list('SELECT *, id AS cursor FROM events WHERE user_id = ?1 AND id > CAST(?2 AS INTEGER) ORDER BY id LIMIT ?3 * 5',
       `'at', at, 'kind', kind, 'day', day, 'data', json(data)`)],
     ['imports', list('SELECT *, id AS cursor FROM imports WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3',
