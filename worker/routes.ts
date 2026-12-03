@@ -62,6 +62,13 @@ export const ENDPOINTS: Endpoint[] = [
     action: (s, b, now) => s.chooseFocus(parseFocus(b.focus), now),
   },
   {
+    method: 'POST', path: '/api/rest', states: ['active'], fields: ['extend'], keyed: true,
+    action: (s, b, now) => {
+      if (b.extend !== true) throw new HttpError('bad_request');
+      s.extendRest(now);
+    },
+  },
+  {
     method: 'POST', path: '/api/pledge', states: ['suspended', 'awaiting_approval'], fields: ['version'], keyed: true,
     action: (s, b, now) => s.pledge(integer(b.version, 1, 1e9), now),
   },

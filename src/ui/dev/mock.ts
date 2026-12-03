@@ -75,7 +75,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
       chancesLeft: account === 'active' ? 4 : 0, suspendedSince: account === 'suspended' || account === 'awaiting_approval' ? addDays(day0, -1) : null,
       pledge: account === 'suspended' && state !== 'nopledge' ? { version: 1, text: 'نص تعهد تجريبي.\nسطر ثانٍ من النص.' } : null,
       announcement: state === 'announcement' ? 'إعلان تجريبي <b>نص فقط</b>' : null, memorizedUnits: 100,
-      focus,
+      focus, rest: null,
     };
   };
   const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });

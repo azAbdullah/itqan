@@ -191,6 +191,19 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
   );
 }
 
+/** After a long suspension: rabt and review only, for a week that can be extended. */
+function RestCard({ me }: { me: Me }) {
+  const { store, s } = useApp();
+  const rest = me.rest!;
+  return (
+    <Note tone="plain" icon="redo">
+      <strong>فترة ربط ومراجعة بلا حفظ جديد، بقي {num(rest.daysLeft)} {rest.daysLeft === 1 ? 'يوم' : rest.daysLeft <= 10 && rest.daysLeft > 2 ? 'أيام' : 'يومًا'}.</strong>
+      <p>لأن الحساب بقي موقوفًا أسبوعين أو أكثر. سجلك ومحفوظك محفوظان، ويعود الحفظ {dayName(rest.until)}. الربط والمراجعة و«إتمام» مطلوبة كل يوم.</p>
+      {rest.canExtend && <Button busy={s.busy === 'rest'} disabled={!store.canWrite} onClick={() => void store.write({ type: 'rest' })}>أحتاج أسبوعًا إضافيًا</Button>}
+    </Note>
+  );
+}
+
 const RESULT: Record<LogVerdict, string> = {
   done: 'أُتمّ اليوم في وقته.', caught_up: 'استُدرك اليوم قبل الظهر.', excused: 'أُغلق اليوم بعذر، ويُرحّل الحفظ.',
   missed: 'حُسب هذا اليوم تفريطًا.', suspended: 'حُسب هذا اليوم ضمن أيام التوقيف.',
@@ -277,6 +290,7 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
       </dl>
       {v.kind === 'closed' && <Countdown label="ورد اليوم التالي يظهر بعد الفجر، بقي" at={today.fajr} />}
       {!d.saved && <Note tone="warn"><p>تعذّر حفظ العلامات على هذا الجهاز. قد تضيع عند إغلاق الصفحة.</p></Note>}
+      {me.rest && <RestCard me={me} />}
       <PlanList me={me} today={today} d={d} locked={v.kind !== 'working'} />
       {v.kind === 'working' && <Countdown label={grace ? 'الوقت المتبقي حتى الظهر' : 'الوقت المتبقي حتى الفجر'} at={deadline(today)} />}
       {v.kind === 'working' && <Complete today={today} remaining={v.remaining} />}

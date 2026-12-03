@@ -56,6 +56,9 @@ export interface AdminOverview {
   actions: { at: number; action: string; target: string | null; reason: string }[];
 }
 
+/** After a long suspension: rabt and review only, before `until`. */
+export interface RestState { until: Day; daysLeft: number; canExtend: boolean }
+
 export interface FocusState {
   current: Focus | null;
   /** Pages of the choice still to memorize. */
@@ -82,6 +85,7 @@ export interface Me {
   announcement: string | null;
   memorizedUnits: number;
   focus: FocusState;
+  rest: RestState | null;
 }
 
 export type LogVerdict = 'done' | 'caught_up' | 'excused' | 'missed' | 'suspended';
@@ -103,6 +107,7 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/excuse   {day}             -> Me (marks hifz excused; does not close the day)
  * POST   /api/complete {day}             -> Me (the only call that closes a day)
  * POST   /api/focus    {focus}          -> Me (from the next fresh day; null is page order)
+ * POST   /api/rest     {extend: true}   -> Me (seven more days without hifz)
  * POST   /api/pledge   {version}         -> Me (awaits admin approval)
  * GET    /api/log?before=YYYY-MM-DD      -> {days: LogDay[], next: Day | null}
  * GET    /api/legacy                     -> {rows: LegacyRow[]} (newest first)

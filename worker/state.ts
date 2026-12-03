@@ -1,10 +1,10 @@
 import { boundsOf, hijriMonth, programDay, type Bounds, type Place } from '../src/domain/clock';
-import { addDays, type Day } from '../src/domain/dates';
+import { addDays, daysBetween, type Day } from '../src/domain/dates';
 import { focusPages, type Focus } from '../src/domain/quran';
-import { standing, type Standing, type StandingEvent } from '../src/domain/standing';
+import { LONG_SUSPENSION_DAYS, REST_DAYS, standing, type Standing, type StandingEvent } from '../src/domain/standing';
 import { canComplete, canExcuse, judge, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
 import { freshAssignment, memorize, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, FocusState, LegacyRow, LogVerdict, Me, Today } from '../src/shared/api';
+import type { AccountState, Config, FocusState, LegacyRow, LogVerdict, Me, RestState, Today } from '../src/shared/api';
 import type { User } from './authorize';
 import { cityById } from './cities';
 import { HttpError } from './env';
@@ -33,10 +33,12 @@ interface PlanRecord {
   version: number; memorized_count: number; pending_repeat: string; cycle: string | null;
   city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
   focus: string | null; focus_started: number; focus_left: number; next_focus: string | null; half_page: number | null;
+  rest_until: Day | null; restart_on: Day | null;
 }
 export interface EventRecord { kind: string; day: Day }
 type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed' | 'suspension_started' | 'pledged'
-  | 'suspended' | 'reopened' | 'miss_cancelled' | 'focus_asked' | 'focus_started' | 'focus_dropped' | 'focus_finished';
+  | 'suspended' | 'reopened' | 'miss_cancelled' | 'focus_asked' | 'focus_started' | 'focus_dropped' | 'focus_finished'
+  | 'rest_started' | 'rest_extended';
 interface NewEvent { at: number; kind: EventKind; day: Day; data: unknown }
 export interface Remembered { request_hash: string; status: number; response: string }
 
@@ -220,7 +222,8 @@ export class UserState {
   }
 
   private async openDay(last: DayRow | null, day: Day, now: number): Promise<DayRow> {
-    const isRepeat = last !== null && this.leavesWird(last);
+    const restart = last !== null && this.plan.restart_on !== null && last.day < this.plan.restart_on;
+    const isRepeat = last !== null && !restart && this.leavesWird(last);
     let assignment: Assignment;
     if (last && isRepeat) {
       assignment = await this.waiting(last);
@@ -230,6 +233,7 @@ export class UserState {
       this.applyFocus(memorized, day, now);
       const fresh = freshAssignment({
         focus: this.focusNow(), dailyUnits: config.dailyUnits, memorized,
+        restUntil: this.plan.rest_until,
         pendingRepeat: this.pending(), cycle: this.plan.cycle === null ? null : JSON.parse(this.plan.cycle) as Cycle,
       } satisfies Plan, day);
       assignment = fresh.assignment;
@@ -503,6 +507,22 @@ export class UserState {
     this.record(now, 'pledged', this.programDay(now), { version, since });
   }
 
+  private rest(now: number): RestState | null {
+    const until = this.plan.rest_until;
+    if (!until || !this.configs.length) return null;
+    const today = this.programDay(now);
+    if (today >= until) return null;
+    const daysLeft = daysBetween(today, until);
+    return { until, daysLeft, canExtend: daysLeft <= REST_DAYS };
+  }
+
+  extendRest(now: number): void {
+    const rest = this.rest(now);
+    if (!rest || !rest.canExtend) throw new HttpError('conflict');
+    this.plan.rest_until = addDays(rest.until, REST_DAYS);
+    this.record(now, 'rest_extended', this.programDay(now), { until: this.plan.rest_until });
+  }
+
   // --- the admin ---
 
   adminSuspend(now: number): void {
@@ -515,10 +535,17 @@ export class UserState {
 
   adminReopen(now: number): void {
     if (this.currentStanding(now).suspendedSince === null) throw new HttpError('conflict');
-    const day = this.programDay(now);
+    const day = this.programDay(now), since = this.currentStanding(now).suspendedSince!;
     this.events.push({ type: 'reopened', day });
     this.plan.pledge_for = null;
     this.record(now, 'reopened', day);
+    if (daysBetween(since, day) < LONG_SUSPENSION_DAYS) return;
+    // The log stays; the account starts afresh with a week of rabt and review only.
+    this.plan.rest_until = addDays(day, REST_DAYS);
+    this.plan.restart_on = day;
+    this.plan.cycle = null;
+    this.plan.pending_repeat = '[]';
+    this.record(now, 'rest_started', day, { since, until: this.plan.rest_until });
   }
 
   /** The miss stays in the log; only the count of misses forgets it. */
@@ -557,7 +584,7 @@ export class UserState {
       today: state === 'active' ? this.today(now) : null,
       misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,
       pledge: stopped ? this.pledgeText : null,
-      announcement: this.announcement, memorizedUnits: this.plan.memorized_count, focus: this.focusState(),
+      announcement: this.announcement, memorizedUnits: this.plan.memorized_count, focus: this.focusState(), rest: this.rest(now),
     };
   }
 
@@ -582,10 +609,10 @@ export class UserState {
     if (this.dirty) {
       batch.push(q(`UPDATE plan_state SET version = version + 1, memorized_count = ?, pending_repeat = ?, cycle = ?,
           city_changed_at = ?, pledge_for = ?, next_due = ?, focus = ?, focus_started = ?, focus_left = ?,
-          next_focus = ?, half_page = ? WHERE user_id = ?`,
+          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ? WHERE user_id = ?`,
         this.plan.memorized_count, this.plan.pending_repeat, this.plan.cycle,
         this.plan.city_changed_at, this.plan.pledge_for, this.nextDue(), this.plan.focus, this.plan.focus_started,
-        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, id));
+        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, id));
     }
     const row = this.changedDay;
     if (row) {

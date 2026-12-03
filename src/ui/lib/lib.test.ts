@@ -19,7 +19,7 @@ const today = (over: Partial<Today> = {}): Today => ({
 const me = (over: Partial<Me> = {}): Me => ({
   serverNow: 0, csrf: 'secret', name: 'n', email: 'A@x.test', isAdmin: false, state: 'active', config: null, today: today(),
   misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0,
-  focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, ...over,
+  focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, rest: null, ...over,
 });
 
 describe('format', () => {

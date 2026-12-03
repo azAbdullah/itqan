@@ -15,7 +15,7 @@ const TABLES = {
 };
 const ORDER = { configs: 'effective_day', days: 'day', memorized: 'unit', events: 'id', imports: 'id', legacy: 'import_id, row_no' };
 const PLAN = ['version', 'memorized_count', 'pending_repeat', 'cycle', 'city_changed_at', 'pledge_for', 'next_due',
-  'focus', 'focus_started', 'focus_left', 'next_focus', 'half_page'];
+  'focus', 'focus_started', 'focus_left', 'next_focus', 'half_page', 'rest_until', 'restart_on'];
 
 const lit = (v) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
 

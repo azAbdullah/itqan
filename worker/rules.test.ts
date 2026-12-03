@@ -145,6 +145,56 @@ describe('admin', () => {
   });
 });
 
+describe('a long suspension', () => {
+  async function stopped(days: number, prior = true) {
+    const w = new World(), u = await w.user('a'), boss = await w.user('boss', 'admin-sub');
+    await u.setup(CONFIG, prior ? [{ fromPage: 1, toPage: 20 }] : []);
+    const act = (action: string) => boss.post('/api/admin/user', { userId: u.id, action, reason: 'x' });
+    await u.finish();
+    w.now = bounds(D).fajr + 1;
+    await act('suspend');
+    const since = (await u.me()).suspendedSince!;
+    w.now = bounds(addDays(since, days)).start + HOUR;
+    expect((await u.me()).state).toBe('suspended');
+    const log = (await u.get('/api/log')).body.days.length;
+    expect((await act('reopen')).status).toBe(200);
+    const day = addDays(since, days);
+    const finish = async () => { const t = (await u.me()).today!; await u.doAll(); await u.post('/api/complete', { day: t.day }); w.now = bounds(t.day).fajr + 1; };
+    return { w, u, day, log, finish };
+  }
+  it('under two weeks continues where it stopped', async () => {
+    const { u } = await stopped(13);
+    expect(await u.me()).toMatchObject({ rest: null, today: { isRepeat: true, hifz: [43, 44] } });
+  });
+  it('from two weeks on, gives a week of rabt and review only, with the log kept', async () => {
+    const { w, u, day, log, finish } = await stopped(14);
+    const me = await u.me();
+    expect(me).toMatchObject({ state: 'active', memorizedUnits: 42, rest: { until: addDays(day, 7), daysLeft: 7, canExtend: true } });
+    expect(me.today).toMatchObject({ day, isRepeat: false, hifz: [], repeat: [], rabt: [41, 42], canExcuse: false });
+    expect((await u.get('/api/log')).body.days.length).toBeGreaterThanOrEqual(log);
+    for (let i = 0; i < 7; i++) { expect((await u.me()).today!.hifz).toEqual([]); await finish(); }
+    expect(await u.me()).toMatchObject({ rest: null, today: { hifz: [43, 44] } });
+    expect(w.sql(`SELECT kind FROM events WHERE kind LIKE 'rest%'`)).toEqual([{ kind: 'rest_started' }]);
+  });
+  it('can be extended, a week at a time', async () => {
+    const { u, day, finish } = await stopped(20);
+    expect((await u.post('/api/rest', { extend: true })).body.rest).toEqual({ until: addDays(day, 14), daysLeft: 14, canExtend: false });
+    expect((await u.post('/api/rest', { extend: true })).body).toEqual({ error: 'conflict' });
+    for (let i = 0; i < 7; i++) await finish();
+    expect((await u.post('/api/rest', { extend: true })).body.rest.daysLeft).toBe(14);
+  });
+  it('still counts misses', async () => {
+    const { w, u, day } = await stopped(15);
+    w.now = bounds(day).dhuhr;
+    expect(await u.me()).toMatchObject({ misses: [day], today: { isRepeat: true, hifz: [] } });
+  });
+  it('is refused to everyone else', async () => {
+    const { u } = await started();
+    expect((await u.post('/api/rest', { extend: true })).body).toEqual({ error: 'conflict' });
+    expect((await u.post('/api/rest', { extend: 1 })).body).toEqual({ error: 'bad_request' });
+  });
+});
+
 describe('importing a record', () => {
   const row = (day: string, status: string, hifz: number[] | null = null) => ({
     day, status, programDay: null, time: null, hifz, rabt: null, review: null, repeat: null, detailsRead: false, dateInferred: false,

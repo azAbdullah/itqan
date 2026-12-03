@@ -28,6 +28,8 @@ export interface Plan {
   /** Memorized units whose repeat wird has not been assigned yet. */
   pendingRepeat: Set<Unit>;
   cycle: Cycle | null;
+  /** Before this day nothing new is memorized. */
+  restUntil?: Day | null;
 }
 
 /** First page of each hizb of the Companions, Fatiha joined to the first. */
@@ -113,7 +115,7 @@ export function freshAssignment(plan: Plan, day: Day): { assignment: Assignment;
     ? cycle.parts[cycle.next]!.map((unit) => ({ unit }))
     : tahzib(cycle.next).filter((i) => reviewed.has(i.unit));
 
-  const hifz = nextHifz(plan.memorized, plan.focus, plan.dailyUnits);
+  const hifz = plan.restUntil && day < plan.restUntil ? [] : nextHifz(plan.memorized, plan.focus, plan.dailyUnits);
   return {
     assignment: { repeat, rabt, review, hifz },
     plan: { ...plan, pendingRepeat: waiting, cycle: { ...cycle, next: cycle.next + 1 } },
