@@ -91,7 +91,11 @@ describe('verdict', () => {
     expect(judge(a, { doneAt: three, excuseAt: 160, completedAt: 170 }, b, 400)).toBe('excused');
     expect(judge(a, { doneAt: three, excuseAt: 160, completedAt: 299 }, b, 400)).toBe('excused');
     expect(judge(a, { doneAt: three, excuseAt: 160, completedAt: 300 }, b, 400)).toBe('missed');
-    expect(judge(a, { doneAt: three, excuseAt: 140, completedAt: 170 }, b, 400)).toBe('missed');
+    expect(judge(a, { doneAt: three, excuseAt: 110, completedAt: 170 }, b, 400)).toBe('excused');
+    expect(judge(a, { doneAt: three, excuseAt: 110, completedAt: 140 }, b, 400)).toBe('missed');
+    expect(canExcuse(a, { doneAt: {} }, b, 110)).toBe(true);
+    expect(canExcuse(a, { doneAt: {} }, b, 99)).toBe(false);
+    expect(canComplete(a, { doneAt: {}, excuseAt: 110 }, b, 120)).toBe(false);
     expect(judge(a, { doneAt: three, completedAt: 170 }, b, 400)).toBe('missed');
     expect(canExcuse(a, { doneAt: three }, b, 250)).toBe(true);
     expect(canExcuse(a, { doneAt: three }, b, 300)).toBe(false);
@@ -105,7 +109,6 @@ describe('verdict', () => {
       const doneAt = at(150);
       delete doneAt[k];
       expect(judge(a, { doneAt, excuseAt: 160, completedAt: 170 }, b, 400)).toBe('missed');
-      expect(canExcuse(a, { doneAt }, b, 150)).toBe(false);
       expect(canComplete(a, { doneAt, excuseAt: 160 }, b, 170)).toBe(false);
     }
   });

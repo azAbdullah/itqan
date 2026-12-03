@@ -23,7 +23,7 @@ function outcome(a: Assignment, p: Progress, b: Bounds, t: number): 'done' | 'ca
   const kinds = required(a);
   if (doneBy(kinds, p, t)) return t < b.fajr ? 'done' : 'caught_up';
   const others = kinds.filter((k) => k !== 'hifz');
-  return p.excuseAt !== undefined && p.excuseAt <= t && doneBy(others, p, p.excuseAt) ? 'excused' : null;
+  return p.excuseAt !== undefined && p.excuseAt <= t && doneBy(others, p, t) ? 'excused' : null;
 }
 
 /** The moment complete is pressed decides, not the moment the last wird was finished. */
@@ -43,8 +43,8 @@ export function canComplete(a: Assignment, p: Progress, b: Bounds, now: number):
   return isOpen(a, p, b, now) && outcome(a, p, b, now) !== null;
 }
 
-/** An excuse covers unfinished hifz only, once everything else is done. */
+/** An excuse takes the unfinished hifz off the day, at any moment of it; the rest stays required. */
 export function canExcuse(a: Assignment, p: Progress, b: Bounds, now: number): boolean {
   return isOpen(a, p, b, now) && a.hifz.length > 0 && p.doneAt.hifz === undefined &&
-    p.excuseAt === undefined && doneBy(required(a).filter((k) => k !== 'hifz'), p, now);
+    p.excuseAt === undefined;
 }

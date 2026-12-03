@@ -44,6 +44,6 @@ export type TodayView =
 export function todayView(t: Today): TodayView {
   if (t.verdict === 'done' || t.verdict === 'caught_up' || t.verdict === 'excused') return { kind: 'closed', verdict: t.verdict };
   if (t.verdict === 'missed') return { kind: 'missed' };
-  const remaining = required(t).filter((k) => t.doneAt[k] === undefined);
+  const remaining = required(t).filter((k) => t.doneAt[k] === undefined && !(k === 'hifz' && t.excuseAt !== null));
   return { kind: 'working', grace: t.isGrace, remaining, waitingForComplete: t.canComplete };
 }

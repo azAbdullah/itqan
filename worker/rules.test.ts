@@ -337,18 +337,25 @@ describe('day rule', () => {
     expect(verdicts(w)[D]).toBeNull();
   });
 
-  it('an excuse covers hifz only, after the others, and does not close the day', async () => {
+  it('an excuse covers hifz only, at any time, and does not close the day', async () => {
     const { w, u } = await started();
-    expect((await u.post('/api/excuse', { day: D })).body).toEqual({ error: 'excuse_not_allowed' });
-    await u.doAll(false);
     const r = await u.post('/api/excuse', { day: D });
-    expect(r.body.today).toMatchObject({ day: D, verdict: 'open', canComplete: true, canExcuse: false, excuseAt: w.now });
+    expect(r.body.today).toMatchObject({ day: D, verdict: 'open', canComplete: false, canExcuse: false, excuseAt: w.now });
+    expect((await u.post('/api/complete', { day: D })).body).toEqual({ error: 'not_complete' });
+    await u.doAll(false);
+    expect((await u.me()).today!.canComplete).toBe(true);
     expect((await u.post('/api/excuse', { day: D })).status).toBe(200); // pressed twice: one mark
     expect(w.sql(`SELECT count(*) AS n FROM events WHERE kind = 'excused'`)[0].n).toBe(1);
     w.now = bounds(D).dhuhr - 1;
     const c = await u.post('/api/complete', { day: D });
     expect(verdicts(w)[D]).toBe('excused');
     expect(c.body.today).toMatchObject({ day: after(1), hifz: [1, 2], isRepeat: false });
+  });
+
+  it('an excuse is refused once hifz is recorded', async () => {
+    const { u } = await started();
+    await u.post('/api/done', { day: D, wird: 'hifz' });
+    expect((await u.post('/api/excuse', { day: D })).body).toEqual({ error: 'excuse_not_allowed' });
   });
 
   it('an excuse without pressing complete is still a miss', async () => {

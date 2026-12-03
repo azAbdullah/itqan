@@ -121,7 +121,6 @@ function Wird({ wird, today, d, locked, n }: RowProps) {
   const { store, s } = useApp();
   const items: ReviewItem[] = wird === 'review' ? today.review : asItems(today[wird]);
   const ranges = formatRanges(items), doneAt = today.doneAt[wird], target = TARGET[wird], name = WIRD_NAME[wird];
-  const excused = wird === 'hifz' && today.excuseAt !== null && doneAt === undefined;
   const stepsLeft = wird === 'hifz' ? HIFZ_STEPS.filter((x) => !d.draft.checks[stepKey(x.id)]).length : 0;
   const title = wird === 'hifz' ? 'تكرار الوجه غيبًا' : wird === 'repeat' ? name : `${name} غيبًا`;
   return (
@@ -137,8 +136,7 @@ function Wird({ wird, today, d, locked, n }: RowProps) {
             )}
           </div>
           {items.length > 0 && (doneAt !== undefined ? <span class="badge v-done">سُجّل {time(doneAt)}</span>
-            : excused ? <span class="badge v-excused">عذر</span>
-              : !locked && <Button kind="main" busy={s.busy === 'done' && s.busyWird === wird} disabled={!store.canWrite || stepsLeft > 0} aria-label={`تم: ${name}`}
+            : !locked && <Button kind="main" busy={s.busy === 'done' && s.busyWird === wird} disabled={!store.canWrite || stepsLeft > 0} aria-label={`تم: ${name}`}
                 onClick={() => void store.write({ type: 'done', day: today.day, wird })}>تم</Button>)}
         </div>
         {items.length > 0 && !locked && doneAt === undefined && (
@@ -155,7 +153,7 @@ function Wird({ wird, today, d, locked, n }: RowProps) {
 /** Today's plan in order: the new page and its steps, then yesterday's, rabt and review. */
 function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: DraftApi; locked: boolean }) {
   const pages = groupPages(asItems(today.hifz));
-  const hifzDone = today.doneAt.hifz !== undefined, hasHifz = pages.length > 0;
+  const hifzDone = today.doneAt.hifz !== undefined, excused = today.excuseAt !== null && !hifzDone, hasHifz = pages.length > 0;
   let n = 0;
   return (
     <section class="card plan" aria-labelledby="plan-h">
@@ -165,13 +163,13 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
           <>
             <li class={`step ${hifzDone ? 'is-done' : ''}`}>
               <span class="step-n" aria-hidden="true">{num(++n)}</span>
-              <div class="step-body"><div class="step-line"><div class="step-text"><strong>رقم الوجه</strong>
+              <div class="step-body"><div class="step-line"><div class="step-text"><strong>رقم الوجه{excused && <span class="badge v-excused">معذور اليوم، ويُرحّل</span>}</strong>
                 <span class="step-pages">{pages.map(pageLabel).join('، ')}<span class="hint"> ({[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join("، ")})</span></span>
                 {me.focus?.current && <span class="hint">ملتزم بحفظ {shownName(me.focus.current)}، بقي {leftText(me.focus.leftPages)}</span>}
                 {pages.some((p) => p.part !== 'full') && <span class="hint">قف عند أقرب نهاية آية لوسط الصفحة.</span>}
               </div></div></div>
             </li>
-            {HIFZ_STEPS.map((x) => {
+            {!excused && HIFZ_STEPS.map((x) => {
               const on = hifzDone || !!d.draft.checks[stepKey(x.id)];
               return (
                 <li key={x.id} class={`step ${on ? 'is-done' : ''}`}>
@@ -181,7 +179,7 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
                 </li>
               );
             })}
-            <Wird wird="hifz" today={today} d={d} locked={locked} n={++n} />
+            {!excused && <Wird wird="hifz" today={today} d={d} locked={locked} n={++n} />}
           </>
         ) : <Wird wird="hifz" today={today} d={d} locked={locked} n={++n} />}
         <Wird wird="repeat" today={today} d={d} locked={locked} n={++n} />
@@ -220,14 +218,14 @@ function Complete({ today, remaining }: { today: TodayData; remaining: WirdKind[
       {today.canExcuse && (
         <section class="card">
           <h2>عذر عن الحفظ</h2>
-          <p>أنجزت كل الأوراد عدا الحفظ. العذر للحفظ وحده، ولا يُغلق اليوم: يبقى أن تضغط «إتمام» قبل الظهر.</p>
+          <p>لا تستطيع الحفظ اليوم؟ العذر يرفع عنك حفظ اليوم وحده، ويُرحّل الوجه نفسه. ويبقى تكرار الأمس والربط والمراجعة، ثم «إتمام».</p>
           <Button busy={s.busy === 'excuse'} disabled={!store.canWrite} onClick={() => setAsking(true)}>عذر</Button>
         </section>
       )}
       {asking && (
         <Dialog title="تسجيل عذر عن الحفظ؟" onClose={() => setAsking(false)}>
-          <p>يُسجّل العذر في سجلك ولا يُحذف، ويُرحّل الحفظ غير المنجز.</p>
-          <p><strong>بعد العذر يجب أن تضغط «إتمام» قبل الظهر، وإلا حُسب اليوم تفريطًا.</strong></p>
+          <p>يُسجّل في سجلك ولا يُحذف، ويُرحّل الوجه إلى ورد الحفظ التالي، ولا يُحسب عليك تفريط بسبب الحفظ.</p>
+          <p><strong>أكمل بقية أورادك واضغط «إتمام» في مهلة اليوم المعتادة.</strong></p>
           <div class="row">
             <Button kind="main" disabled={!store.canWrite || !today.canExcuse} onClick={() => { setAsking(false); void store.write({ type: 'excuse', day: today.day }); }}>نعم، سجّل العذر</Button>
             <Button onClick={() => setAsking(false)}>رجوع</Button>
@@ -237,7 +235,7 @@ function Complete({ today, remaining }: { today: TodayData; remaining: WirdKind[
       <section class={`card complete ${ready ? 'ready' : ''}`} aria-labelledby="complete-h">
         {ready ? (
           <>
-            <h2 id="complete-h"><Icon name="warn" /> {allDone ? 'انتهت أورادك، ولم تضغط «إتمام» بعد' : 'العذر مسجّل، ولم تضغط «إتمام» بعد'}</h2>
+            <h2 id="complete-h"><Icon name="warn" /> {today.excuseAt === null || today.doneAt.hifz !== undefined ? 'انتهت أورادك، ولم تضغط «إتمام» بعد' : 'العذر مسجّل وانتهت بقية أورادك، ولم تضغط «إتمام» بعد'}</h2>
             <p>لا يُحسب اليوم إلا بالضغط على «إتمام». {today.isGrace || !allDone ? 'من لم يضغط حتى الظهر حُسب يومه تفريطًا.' : 'الضغط بعد الفجر يُحسب استدراكًا، ومن لم يضغط حتى الظهر حُسب يومه تفريطًا.'}</p>
           </>
         ) : (
