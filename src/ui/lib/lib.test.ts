@@ -17,7 +17,7 @@ const today = (over: Partial<Today> = {}): Today => ({
   hifz: [3, 4], doneAt: {}, excuseAt: null, excuseReason: null, canExcuse: false, canComplete: false, canUndo: false, ...over,
 });
 const me = (over: Partial<Me> = {}): Me => ({
-  serverNow: 0, csrf: 'secret', strongRabt: 30, name: 'n', email: 'A@x.test', isAdmin: false, state: 'active', config: null, today: today(),
+  serverNow: 0, csrf: 'secret', strongRabt: 30, exportDue: false, name: 'n', email: 'A@x.test', isAdmin: false, state: 'active', config: null, today: today(),
   misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0,
   focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, rest: null, excuses: [], timeZone: 'Africa/Cairo', hijriShift: 0, ...over,
 });

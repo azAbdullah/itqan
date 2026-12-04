@@ -1,4 +1,5 @@
 import type * as preact from 'preact';
+import { Export } from './Settings';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { surahsOn } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
@@ -370,6 +371,7 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
       {v.kind === 'closed' && <Countdown label="ورد اليوم التالي يظهر بعد الفجر، بقي" at={today.fajr} />}
       {!d.saved && <Note tone="warn"><p>تعذّر حفظ العلامات على هذا الجهاز. قد تضيع عند إغلاق الصفحة.</p></Note>}
       {me.rest && <RestCard me={me} />}
+      {me.exportDue && <Export due />}
       {working && today.rabt.length / 2 >= HEAVY_RABT && me.strongRabt > 10 && (
         <Note tone="warn" icon="info"><p>ربطك اليوم {num(Math.ceil(today.rabt.length / 2))} صفحة. تقدر تخفف مدة ربط «الحفظ القديم القوي» من <a href="#/amount">تغيير المقدار</a>.</p></Note>
       )}

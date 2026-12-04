@@ -97,7 +97,7 @@ export function isRetryable(e: unknown): boolean {
  * One user's state in memory. settle() and the action methods change it; commit() writes all
  * the changes in one batch guarded by the version that was read.
  */
-export const NAME_CHANGES = 2, NAME_WINDOW_MS = 30 * 86_400_000, AMOUNT_CHANGES = 3;
+export const NAME_CHANGES = 2, NAME_WINDOW_MS = 30 * 86_400_000, AMOUNT_CHANGES = 3, EXPORT_EVERY_MS = 7 * 86_400_000;
 
 export class UserState {
   private dirty = false;
@@ -768,7 +768,9 @@ export class UserState {
     const state = this.state(user, now), s = this.currentStanding(now);
     const stopped = state === 'suspended' || state === 'awaiting_approval';
     return {
-      serverNow: now, csrf, name: this.newName ?? user.name, strongRabt: this.plan.strong_rabt, email: user.email, isAdmin: user.isAdmin, state,
+      serverNow: now, csrf, name: this.newName ?? user.name, strongRabt: this.plan.strong_rabt,
+      // A week after the last full download (or the account's start), keeping a copy is suggested.
+      exportDue: now - (user.exportedAt ?? user.createdAt) >= EXPORT_EVERY_MS, email: user.email, isAdmin: user.isAdmin, state,
       config: this.configs[this.configs.length - 1]?.config ?? null,
       today: state === 'active' ? this.today(now) : null,
       misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,

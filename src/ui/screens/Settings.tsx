@@ -29,7 +29,8 @@ function ConfigForm({ me }: { me: Me }) {
   );
 }
 
-function Export() {
+/** The whole record as a file; also the weekly copy the home screen suggests. */
+export function Export({ due }: { due?: boolean }) {
   const { store, s } = useApp();
   const [state, setState] = useState<'idle' | 'busy' | 'ok' | 'failed'>('idle');
   const run = async () => {
@@ -46,15 +47,18 @@ function Export() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setState('ok');
+      // The server notes a finished download; the reminder goes away for a week.
+      setTimeout(() => void store.refresh(), 1500);
     } catch {
       setState('failed');
     }
   };
   return (
-    <section class="card">
-      <h2>تصدير بياناتي</h2>
-      <p>ملف JSON فيه كل ما يملكه حسابك على الخادم. احفظه في مكان خاص.</p>
-      <Button disabled={!store.canWrite || state === 'busy'} onClick={() => void run()}>{state === 'busy' ? 'جارٍ التصدير…' : 'تصدير'}</Button>
+    <section class={due ? 'card note n-warn' : 'card'}>
+      <h2>{due ? 'احفظ نسخة من سجلك' : 'تصدير بياناتي'}</h2>
+      <p>{due ? 'مرّ أسبوع على آخر نسخة. نزّل ملف سجلك واحفظه في مكان خاص، فهو نسختك إن حدث شيء للخادم.'
+        : 'ملف JSON فيه كل ما يملكه حسابك على الخادم. احفظه في مكان خاص.'}</p>
+      <Button disabled={!store.canWrite || state === 'busy'} onClick={() => void run()}>{state === 'busy' ? 'جارٍ التصدير…' : due ? 'نزّل النسخة' : 'تصدير'}</Button>
       <div role="status">
         {state === 'ok' && <p>بدأ تنزيل الملف.</p>}
         {state === 'failed' && <p class="error">تعذّر التصدير.{s.online ? '' : ' يلزم اتصال.'}</p>}

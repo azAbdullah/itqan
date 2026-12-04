@@ -361,6 +361,8 @@ async function exportAll(env: Env, { session }: Authorized, _url: URL, now: numb
       }
       yield ']';
     }
+    // Only a download that reached its end counts as a kept copy.
+    await env.DB.prepare('UPDATE users SET exported_at = ? WHERE id = ?').bind(now, id).run();
     yield '}';
   }
   const encoder = new TextEncoder(), source = parts();

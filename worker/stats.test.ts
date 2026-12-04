@@ -45,3 +45,16 @@ describe('stats and page history, through the API', () => {
     for (const n of ['0', '605', 'x', '1.5']) expect((await u.get(`/api/page?n=${n}`)).status).toBe(400);
   });
 });
+
+describe('a weekly copy of the record', () => {
+  it('is due a week after the account starts or the last full download', async () => {
+    const w = new World(), u = await w.user('a');
+    await u.setup(CONFIG, []);
+    expect((await u.me()).exportDue).toBe(false);
+    w.now += 7 * 86_400_000;
+    const again = await w.login('a');
+    expect((await again.me()).exportDue).toBe(true);
+    expect((await again.get('/api/export')).status).toBe(200);
+    expect((await again.me()).exportDue).toBe(false);
+  });
+});

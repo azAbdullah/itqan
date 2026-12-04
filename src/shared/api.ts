@@ -99,6 +99,8 @@ export interface Me {
   name: string; email: string; isAdmin: boolean;
   /** Days in rabt for old strong pages (default 30, like every other page). */
   strongRabt: StrongRabt;
+  /** Seven days since the last full download of the record: suggest keeping a copy. */
+  exportDue: boolean;
   state: AccountState;
   config: Config | null;
   /** Null unless active. */
