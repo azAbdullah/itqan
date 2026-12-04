@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addCount, carryHifz, loadDraft, OLD_PAGE, repeated, sessionKey, sessionNeeds, stepKey, targetOf, toggleCheck, TWO_SESSIONS, wirdKey } from './drafts';
+import { addCount, carryHifz, keepHifzPages, loadDraft, OLD_PAGE, repeated, sessionKey, sessionNeeds, stepKey, targetOf, toggleCheck, TWO_SESSIONS, wirdKey } from './drafts';
 import { cityTime, hijriDate } from './format';
 import { memoryStore, clearAll } from './storage';
 import { chosenTheme } from './theme';
@@ -60,4 +60,21 @@ it('signing out keeps the chosen theme', () => {
   s.setItem('itqan-theme', 'dark');
   clearAll(s);
   expect(chosenTheme(s)).toBe('dark');
+});
+
+describe('a same-day change of the amount', () => {
+  it('drops the marks of removed pages and unmarks the hifz box; kept pages keep their count', () => {
+    const s = memoryStore(), day = '2026-01-01';
+    addCount(s, 'a', day, sessionKey('5', 1), 1, [9, 10, 11, 12]);
+    addCount(s, 'a', day, sessionKey('6', 1), 1, [9, 10, 11, 12]);
+    toggleCheck(s, 'a', day, wirdKey('hifz'), [9, 10, 11, 12]);
+    toggleCheck(s, 'a', day, stepKey('listen'), [9, 10, 11, 12]);
+    expect(keepHifzPages(s, 'a', day, [9, 10, 11, 12], ['5', '6'])).toBeNull(); // nothing changed
+    const d = keepHifzPages(s, 'a', day, [9, 10], ['5'])!;
+    expect(d.counts[sessionKey('5', 1)]).toBe(1);
+    expect(d.counts[sessionKey('6', 1)]).toBeUndefined();
+    expect(d.checks[wirdKey('hifz')]).toBeUndefined();
+    expect(d.checks[stepKey('listen')]).toBe(true);
+    expect(loadDraft(s, 'a', day)).toEqual(d);
+  });
 });

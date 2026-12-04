@@ -205,7 +205,7 @@ describe('forged input', () => {
     expect((await u.post('/api/name', { name: 'أول' })).status).toBe(200); // 4 Dec, not counted
     w.now += 6 * DAY; expect((await u.post('/api/name', { name: 'ثان' })).status).toBe(200); // 10 Dec
     w.now += 10 * DAY; expect((await u.post('/api/name', { name: 'ثالث' })).status).toBe(200); // 20 Dec
-    w.now += 5 * DAY; expect((await u.post('/api/name', { name: 'رابع' })).body).toEqual({ error: 'rate_limited' }); // 25 Dec
+    w.now += 5 * DAY; expect((await u.post('/api/name', { name: 'رابع' })).body).toEqual({ error: 'name_limit' }); // 25 Dec
     expect((await u.post('/api/name', { name: 'ثالث' })).status).toBe(200); // the same name writes nothing
     w.now += 15 * DAY; const again = await w.login('a'); // the 30-day session has ended
     expect((await again.post('/api/name', { name: 'رابع' })).status).toBe(200); // 9 Jan: 10 Dec has left the window

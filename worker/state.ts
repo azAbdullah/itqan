@@ -3,7 +3,7 @@ import { addDays, daysBetween, type Day } from '../src/domain/dates';
 import { focusPages, type Focus } from '../src/domain/quran';
 import { LONG_SUSPENSION_DAYS, REST_DAYS, standing, type Standing, type StandingEvent } from '../src/domain/standing';
 import { canComplete, canExcuse, judge, required, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
-import { freshAssignment, memorize, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
+import { freshAssignment, memorize, nextHifz, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
 import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzTarget, LegacyRow, LogVerdict, Me, RestState, Today } from '../src/shared/api';
 import type { User } from './authorize';
 import { cityById } from './cities';
@@ -96,7 +96,7 @@ export function isRetryable(e: unknown): boolean {
  * One user's state in memory. settle() and the action methods change it; commit() writes all
  * the changes in one batch guarded by the version that was read.
  */
-export const NAME_CHANGES = 2, NAME_WINDOW_MS = 30 * 86_400_000;
+export const NAME_CHANGES = 2, NAME_WINDOW_MS = 30 * 86_400_000, AMOUNT_CHANGES = 3;
 
 export class UserState {
   private dirty = false;
@@ -384,12 +384,32 @@ export class UserState {
       this.plan.city_changed_at = now;
     }
     const today = this.programDay(now);
+    const amount = config.dailyUnits !== latest.dailyUnits;
+    if (amount) await this.limitAmount(today, now);
     const effective = addDays(this.last && this.last.day > today ? this.last.day : today, 1);
+    // The open day takes the new amount at once, unless it is excused, repeated, resting or its hifz is recorded.
+    const open = this.last;
+    const sameDay = amount && open !== null && open.day === today && open.verdict === null && !open.isRepeat
+      && open.excuseAt === null && open.doneAt.hifz === undefined && open.assignment.hifz.length > 0;
+    if (sameDay) {
+      open.assignment = { ...open.assignment, hifz: nextHifz(await this.allMemorized(), this.focusNow(), config.dailyUnits) };
+      this.touch(open);
+    }
     this.newConfig = { effective, config, at: now };
     const pending = this.configs.find((c) => c.effective === effective);
     if (pending) pending.config = config;
     else this.configs.push({ effective, config });
-    this.record(now, 'config', effective, { config });
+    this.record(now, 'config', effective, amount ? { config, amount: true, sameDay } : { config });
+  }
+
+  /** The daily amount changes at most three times in a program day. */
+  private async limitAmount(today: Day, now: number): Promise<void> {
+    const start = boundsOf(today, this.place(today)).start;
+    const row = await this.db.prepare(`SELECT count(*) AS n FROM
+        (SELECT kind, at, data FROM events WHERE user_id = ? ORDER BY id DESC LIMIT 60)
+        WHERE kind = 'config' AND at >= ? AND json_extract(data, '$.amount') = 1`)
+      .bind(this.userId, start).first<{ n: number }>();
+    if (row!.n >= AMOUNT_CHANGES) throw new HttpError('amount_limit');
   }
 
   /** Writes are a shared daily quota, so what can be changed back and forth is bounded. */
@@ -745,7 +765,7 @@ export class UserState {
     // The first name written is free; then two changes in any 30 days.
     const recent = user.nameChanges.filter((t) => t > now - NAME_WINDOW_MS);
     if (user.name !== '') {
-      if (recent.length >= NAME_CHANGES) throw new HttpError('rate_limited');
+      if (recent.length >= NAME_CHANGES) throw new HttpError('name_limit');
       recent.push(now);
     }
     this.newName = name;
@@ -776,9 +796,9 @@ export class UserState {
     }
     const row = this.changedDay;
     if (row) {
-      batch.push(q(`UPDATE days SET done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?, hifz_target = ?
+      batch.push(q(`UPDATE days SET assignment = ?, done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?, hifz_target = ?
           WHERE user_id = ? AND day = ?`,
-        JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, row.hifzTarget, id, row.day));
+        JSON.stringify(row.assignment), JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, row.hifzTarget, id, row.day));
     }
     // One statement per table, however many rows: D1 limits the queries of one invocation.
     if (this.newDays.length) {

@@ -96,6 +96,23 @@ export function carryHifz(store: KV, user: string, today: Pick<Today, 'day' | 'i
   write(store, user, today.day, { checks: keep(old.checks), counts: keep(old.counts) });
 }
 
+/**
+ * The amount changed the open day's pages: pages no longer in it lose their marks, the hifz box
+ * is unmarked, and the pages that stay keep their count. Returns null when nothing changed.
+ */
+export function keepHifzPages(store: KV, user: string, day: Day, hifz: readonly number[], pages: readonly string[]): Draft | null {
+  const d = loadDraft(store, user, day), units = unitsKey(hifz);
+  const stale = Object.keys(d.checks).filter((k) => k.startsWith('units:') && k !== units);
+  if (!stale.length) return null;
+  const kept = new Set(pages.flatMap((p) => [sessionKey(p, 1), sessionKey(p, 2)]));
+  const page = (k: string) => k.startsWith('hifz:') && !k.startsWith('hifz:step:') && k !== OLD_PAGE && k !== TWO_SESSIONS && !k.startsWith('hifz:kind:');
+  for (const k of stale) delete d.checks[k];
+  delete d.checks[wirdKey('hifz')];
+  for (const k of Object.keys(d.counts)) if (page(k) && !kept.has(k)) delete d.counts[k];
+  if (hifz.length) d.checks[units] = true;
+  return write(store, user, day, d).draft;
+}
+
 /** Earlier days can no longer be worked on, so their marks are useless. */
 export function pruneDrafts(store: KV, user: string, openDay: Day): void {
   const prefix = `${DRAFT_PREFIX}${encodeURIComponent(user)}:`;

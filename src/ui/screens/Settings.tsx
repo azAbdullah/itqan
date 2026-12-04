@@ -85,7 +85,7 @@ export function Amount({ me }: { me: Me }) {
       <Title>تغيير المقدار</Title>
       <section class="card">
         <AmountField value={value} errors={{}} onChange={(p) => setValue((v) => ({ ...v, ...p }))} />
-        <p class="hint">يسري من يوم البرنامج التالي، ولا يغيّر ورد اليوم.</p>
+        <p class="hint">يتغير ورد حفظ اليوم فورًا إن لم تضغط «إتمام» ولم يكن على اليوم عذر، وإلا فمن يوم البرنامج التالي. ثلاث مرات في اليوم على الأكثر.</p>
         <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite || !changed} onClick={() => void store.write({ type: 'config', config: toConfig(value) })}>تعديل</Button>
       </section>
     </>

@@ -3,7 +3,7 @@ import type { Day } from '../src/domain/dates';
 import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
 import { lateExcuse, WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, ExcuseKind, HifzTarget, LegacyRow, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
+import { DAILY_UNITS, type AccountState, type Config, type DailyUnits, type ExcuseKind, type HifzTarget, type LegacyRow, type LogDay, type LogVerdict, type PriorRange } from '../src/shared/api';
 import * as admin from './admin';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
@@ -187,11 +187,11 @@ const METHODS: Method[] = ['MuslimWorldLeague', 'Egyptian', 'Karachi', 'UmmAlQur
 function parseConfig(value: unknown): Config {
   const c = exactFields(value, CONFIG_FIELDS());
   if (typeof c.cityId !== 'string' || !cityById.has(c.cityId)) throw new HttpError('bad_request');
-  if (c.dailyUnits !== 1 && c.dailyUnits !== 2 && c.dailyUnits !== 4) throw new HttpError('bad_request');
+  if (!(DAILY_UNITS as readonly unknown[]).includes(c.dailyUnits)) throw new HttpError('bad_request');
   return {
     cityId: c.cityId, method: oneOf(c.method, METHODS),
     fajrAdjust: integer(c.fajrAdjust, -30, 30), dhuhrAdjust: integer(c.dhuhrAdjust, -30, 30),
-    dailyUnits: c.dailyUnits,
+    dailyUnits: c.dailyUnits as DailyUnits,
   };
 }
 

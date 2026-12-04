@@ -9,10 +9,13 @@ import type { ReviewItem, Unit } from '../domain/wird';
  * time, verdict or list. Every write needs the X-CSRF-Token header and an
  * Idempotency-Key (UUID); the same key always returns the first response.
  */
+export const DAILY_UNITS = [1, 2, 4, 6, 8, 10, 12] as const;
+export type DailyUnits = typeof DAILY_UNITS[number];
+
 export interface Config {
   cityId: string; method: Method; fajrAdjust: number; dhuhrAdjust: number;
-  /** 1, 2 or 4 half pages. */
-  dailyUnits: 1 | 2 | 4;
+  /** Half pages: half a page up to six pages. A change reaches the open day (see ALGORITHM 13ج). */
+  dailyUnits: DailyUnits;
 }
 
 /** Pages known before the app; they go to review only. Inclusive page range. */
@@ -118,7 +121,7 @@ export interface LogDay {
 }
 
 export type ErrorCode = 'unauthenticated' | 'not_invited' | 'forbidden' | 'bad_request'
-  | 'suspended' | 'closed' | 'excuse_not_allowed' | 'not_complete' | 'focus_locked' | 'conflict' | 'rate_limited' | 'too_large' | 'server';
+  | 'suspended' | 'closed' | 'excuse_not_allowed' | 'not_complete' | 'focus_locked' | 'conflict' | 'rate_limited' | 'name_limit' | 'amount_limit' | 'too_large' | 'server';
 export interface ApiError { error: ErrorCode }
 
 /**

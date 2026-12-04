@@ -630,16 +630,45 @@ describe('absence and suspension', () => {
 });
 
 describe('config', () => {
-  it('takes effect from a later program day only, and open bounds do not move', async () => {
+  it('the city waits for a later program day, and open bounds do not move; the amount reaches the open day', async () => {
     const { w, u, me } = await started();
     const r = await u.post('/api/config', { ...CONFIG, cityId: 'rabat', method: 'MuslimWorldLeague', dailyUnits: 4 });
-    expect(r.body.today).toMatchObject({ fajr: me.today!.fajr, dhuhr: me.today!.dhuhr, hifz: [1, 2] });
+    expect(r.body.today).toMatchObject({ fajr: me.today!.fajr, dhuhr: me.today!.dhuhr, hifz: [1, 2, 3, 4] });
     expect(r.body.config.cityId).toBe('rabat');
     w.now = bounds(D).dhuhr; // Cairo's dhuhr still decides D
     const next = (await u.me());
     expect(next.misses).toEqual([D]);
     const rabat = placeOf({ ...CONFIG, cityId: 'rabat', method: 'MuslimWorldLeague' } as Config);
     expect(next.today).toMatchObject({ day: after(1), dhuhr: boundsOf(after(1), rabat).dhuhr });
+  });
+
+  it('the amount changes the open day at once, up and down, at most three times a day', async () => {
+    const { w, u } = await started();
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 6 })).body.today.hifz).toEqual([1, 2, 3, 4, 5, 6]);
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 2 })).body.today.hifz).toEqual([1, 2]);
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 12 })).body.today.hifz).toHaveLength(12);
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 2 })).body).toEqual({ error: 'amount_limit' });
+    expect(JSON.parse(w.sql(`SELECT assignment FROM days WHERE day = '${D}'`)[0].assignment).hifz).toHaveLength(12);
+    // The database lets only the open day's hifz change, never its other lists.
+    expect(() => w.sql(`UPDATE days SET assignment = json_set(assignment, '$.rabt', json('[1]')) WHERE day = '${D}'`)).toThrow(/day_fixed/);
+    for (const dailyUnits of [3, 5, 14, '2']) expect((await u.post('/api/config', { ...CONFIG, dailyUnits })).body).toEqual({ error: 'bad_request' });
+    // The next program day allows three more.
+    await goodDay(w, u);
+    w.now = bounds(after(1)).start + 1;
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 2 })).body.today).toMatchObject({ day: after(1), hifz: [13, 14] });
+  });
+
+  it('an excused or completed day keeps its hifz; the amount starts the next day', async () => {
+    const { w, u } = await started();
+    await u.post('/api/excuse', { day: D, reason: 'سفر' });
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 6 })).body.today.hifz).toEqual([1, 2]);
+    await u.doAll(false);
+    await u.post('/api/complete', { day: D });
+    w.now = bounds(after(1)).start + 1;
+    expect((await u.me()).today).toMatchObject({ day: after(1), hifz: [1, 2, 3, 4, 5, 6] });
+    await u.doAll();
+    await u.post('/api/complete', { day: after(1) });
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 2 })).body.today).toMatchObject({ day: after(1), hifz: [1, 2, 3, 4, 5, 6] });
   });
 
   it('during grace the change waits for the day after the hidden one', async () => {

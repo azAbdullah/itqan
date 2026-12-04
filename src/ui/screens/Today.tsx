@@ -6,7 +6,7 @@ import type { ReviewItem } from '../../domain/wird';
 import type { LogVerdict, Me, Today as TodayData } from '../../shared/api';
 import { Button, Choices, Dialog, Icon, Note, Title, useApp, Verdict, type IconName } from '../components';
 import { boundaryDelay, deadline } from '../lib/clock';
-import { addCount, draftKey, HIFZ_STEPS, loadDraft, markKey, MIN_SESSION, OLD_PAGE, repeated, sessionKey, sessionNeeds, stepKey, TARGET, targetOf, toggleCheck, TWO_SESSIONS, wirdKey, type Draft } from '../lib/drafts';
+import { addCount, draftKey, HIFZ_STEPS, keepHifzPages, loadDraft, markKey, MIN_SESSION, OLD_PAGE, repeated, sessionKey, sessionNeeds, stepKey, TARGET, targetOf, toggleCheck, TWO_SESSIONS, wirdKey, type Draft } from '../lib/drafts';
 import { amount, asItems, cityDate, cityTime, dateTime, dayName, duration, formatRanges, groupPages, hijriDate, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
 import { missLevel, todayView, WIRD_NAME } from '../lib/view';
@@ -56,6 +56,12 @@ function useDraft(me: Me, day: string, hifz: number[]) {
     return () => removeEventListener('storage', other);
   }, [kv, user, day]);
   const keep = (r: { draft: Draft; saved: boolean }) => { setDraft(r.draft); setSaved(r.saved); };
+  // A same-day change of the amount: marks of removed pages go, the rest stay.
+  const sig = hifz.join(',');
+  useEffect(() => {
+    const d = keepHifzPages(kv, user, day, hifz, groupPages(asItems(hifz)).map(pageKey));
+    if (d) setDraft(d);
+  }, [kv, user, day, sig]);
   return {
     draft, saved,
     toggle: (key: string) => keep(toggleCheck(kv, user, day, key, hifz)),
@@ -93,8 +99,10 @@ function Marks({ wird, items, d, locked }: { wird: WirdKind; items: ReviewItem[]
 /** New or old page, one session or two, and the counter. */
 function HifzSheet({ today, d, locked }: { today: TodayData; d: DraftApi; locked: boolean }) {
   const pages = groupPages(asItems(today.hifz));
-  const [at, setAt] = useState(0), [session, setSession] = useState<1 | 2>(1);
-  const page = pages[Math.min(at, pages.length - 1)]!, key = pageKey(page);
+  // Pages in order: the next one opens when the one before it has reached its number.
+  const open = pages.findIndex((p) => !repeated(d.draft, pageKey(p))), last = open < 0 ? pages.length - 1 : open;
+  const [at, setAt] = useState(last), [session, setSession] = useState<1 | 2>(1);
+  const page = pages[Math.min(at, last)]!, key = pageKey(page);
   const target = targetOf(d.draft), two = !!d.draft.checks[TWO_SESSIONS], n1 = d.draft.counts[sessionKey(key, 1)] ?? 0, n2 = d.draft.counts[sessionKey(key, 2)] ?? 0;
   const needs = sessionNeeds(target, two, n1), now = two ? session : 1;
   const n = now === 1 ? n1 : n2, need = now === 1 ? needs.first : needs.second;
@@ -112,7 +120,7 @@ function HifzSheet({ today, d, locked }: { today: TodayData; d: DraftApi; locked
         <Choices legend="الجلسات" value={two ? 2 : 1} onChange={(v) => { set(TWO_SESSIONS, v === 2); setSession(1); }}
           options={[{ value: 1, label: 'جلسة واحدة' }, { value: 2, label: 'جلستان', hint: `كل جلسة ${num(MIN_SESSION)} على الأقل` }]} />
       </fieldset>
-      {pages.length > 1 && <div class="chips">{pages.map((p, i) => <button type="button" key={pageKey(p)} class="chip" aria-pressed={i === at} onClick={() => setAt(i)}>صفحة {pageLabel(p)}{repeated(d.draft, pageKey(p)) && <Icon name="check" />}</button>)}</div>}
+      {pages.length > 1 && <div class="chips">{pages.map((p, i) => <button type="button" key={pageKey(p)} class="chip" aria-pressed={i === at} disabled={i > last} title={i > last ? 'أكمل الصفحة السابقة أولًا' : undefined} onClick={() => setAt(i)}>صفحة {pageLabel(p)}{repeated(d.draft, pageKey(p)) && <Icon name="check" />}</button>)}</div>}
       {two && <div class="segments" role="group" aria-label="الجلسة">
         <button type="button" aria-pressed={session === 1} onClick={() => setSession(1)}>الأولى: {num(n1)}</button>
         <button type="button" aria-pressed={session === 2} disabled={n1 < MIN_SESSION} onClick={() => setSession(2)}>الثانية: {num(n2)} من {num(needs.second)}</button>

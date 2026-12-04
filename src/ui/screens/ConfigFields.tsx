@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { Method } from '../../domain/clock';
-import type { Config } from '../../shared/api';
+import type { Config, DailyUnits } from '../../shared/api';
 import { Button, Choices, Field, Note, useApp } from '../components';
 import { num, parseNum } from '../lib/format';
 import { call } from '../lib/http';
@@ -14,9 +14,14 @@ export const toConfig = (d: Draft): Config => ({
 
 interface Props { value: Draft; errors: ConfigErrors; onChange: (patch: Partial<Draft>) => void }
 
+const AMOUNTS: { value: DailyUnits; label: string }[] = [
+  { value: 1, label: 'نصف صفحة' }, { value: 2, label: 'صفحة' }, { value: 4, label: 'صفحتان' }, { value: 6, label: '٣ صفحات' },
+  { value: 8, label: '٤ صفحات' }, { value: 10, label: '٥ صفحات' }, { value: 12, label: '٦ صفحات' },
+];
+
 export const AmountField = ({ value, onChange }: Props) => (
   <Choices legend="مقدار الحفظ اليومي" value={value.dailyUnits} onChange={(dailyUnits) => onChange({ dailyUnits })}
-    options={[{ value: 1 as const, label: 'نصف صفحة' }, { value: 2 as const, label: 'صفحة' }, { value: 4 as const, label: 'صفحتان' }]} />
+    options={AMOUNTS} />
 );
 
 export function NumberInput({ p, value, onChange }: { p: object; value: number | null; onChange: (n: number | null) => void }) {
