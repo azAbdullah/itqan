@@ -36,7 +36,7 @@ export class World {
     this.env = {
       DB: this.db as unknown as D1Database,
       ASSETS: { fetch: async () => new Response('<html></html>') } as unknown as Fetcher,
-      APP_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, GOOGLE_CLIENT_SECRET: 'secret', ADMIN_SUB: 'admin-sub', ...env,
+      APP_ORIGIN: ORIGIN, GOOGLE_CLIENT_ID: CLIENT, GOOGLE_CLIENT_SECRET: 'secret', ADMIN_SUB: 'admin-sub', TEST_PRIOR: 'allow', ...env,
     };
     this.deps = {
       now: () => this.now,

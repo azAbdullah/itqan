@@ -11,6 +11,8 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   DEV_LOGIN?: string;
+  /** Tests only: lets any account start with pages memorized before. Never set in wrangler.toml or as a secret. */
+  TEST_PRIOR?: string;
 }
 
 /** Everything the server takes from outside, so tests can replace it. */

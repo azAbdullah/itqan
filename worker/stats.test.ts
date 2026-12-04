@@ -58,3 +58,13 @@ describe('a weekly copy of the record', () => {
     expect((await again.me()).exportDue).toBe(false);
   });
 });
+
+describe('starting from nothing', () => {
+  it('a new account cannot bring pages memorized before; only the admin can', async () => {
+    const w = new World(undefined, { TEST_PRIOR: undefined }), u = await w.user('a');
+    expect((await u.post('/api/setup', { config: CONFIG, prior: [{ fromPage: 1, toPage: 604 }] })).body).toEqual({ error: 'bad_request' });
+    expect((await u.post('/api/setup', { config: CONFIG, prior: [] })).status).toBe(200);
+    const admin = await w.user('boss', 'admin-sub');
+    expect((await admin.post('/api/setup', { config: CONFIG, prior: [{ fromPage: 1, toPage: 2 }] })).status).toBe(200);
+  });
+});

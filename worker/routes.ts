@@ -21,7 +21,7 @@ const EXCUSES: readonly ExcuseKind[] = ['illness', 'travel', 'exams', 'other'];
 const READERS: AccountState[] = ['setup', 'active', 'suspended', 'awaiting_approval'];
 const EVERYONE: AccountState[] = [...READERS, 'revoked'];
 
-type Action = (state: UserState, body: Record<string, unknown>, now: number, user: Authorized['session']['user']) => Promise<void> | void;
+type Action = (state: UserState, body: Record<string, unknown>, now: number, user: Authorized['session']['user'], env: Env) => Promise<void> | void;
 interface Endpoint extends Route {
   action?: Action;
   handle?: (env: Env, auth: Authorized, url: URL, now: number) => Promise<Response>;
@@ -40,7 +40,13 @@ export const ENDPOINTS: Endpoint[] = [
   { method: 'GET', path: '/api/export', states: EVERYONE, limit: 'export', handle: exportAll },
   {
     method: 'POST', path: '/api/setup', states: ['setup'], fields: ['config', 'prior'], keyed: true,
-    action: (s, b, now) => s.setup(parseConfig(b.config), parsePrior(b.prior), now),
+    action: (s, b, now, user, env) => {
+      const prior = parsePrior(b.prior);
+      // Everyone starts from nothing memorized (owner's decision, Dec 4); only the admin may bring pages in.
+      // TEST_PRIOR exists only in the tests' environment, where scenarios start from known pages.
+      if (prior.length && !user.isAdmin && env.TEST_PRIOR !== 'allow') throw new HttpError('bad_request');
+      return s.setup(parseConfig(b.config), prior, now);
+    },
   },
   { method: 'GET', path: '/api/legacy', states: READERS, handle: legacy },
   {
@@ -155,7 +161,7 @@ async function run(env: Env, deps: Deps, endpoint: Endpoint, { session, body, ke
     let status = 200, response: string;
     try {
       requireState(endpoint, state.state(user, now));
-      await endpoint.action?.(state, body, now, user);
+      await endpoint.action?.(state, body, now, user, env);
       // A catch-up opens the next day, and setup the first one, in the same batch.
       if (endpoint.action) await state.settle(now);
       response = JSON.stringify(state.me(user, '', now));
