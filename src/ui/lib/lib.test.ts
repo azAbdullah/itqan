@@ -225,3 +225,13 @@ describe('stats on the device', () => {
     expect(mapStates(units, null).slice(0, 3)).toEqual(['memorized', 'memorized', 'strong']);
   });
 });
+
+describe('the guide', () => {
+  it('shows once to a new account after its name, and from #/guide at any time', () => {
+    const fresh = me({ state: 'setup', config: null, today: null });
+    expect(screenFor('ready', fresh, '', false)).toEqual({ name: 'guide' });
+    expect(screenFor('ready', fresh, '', true)).toEqual({ name: 'setup' });
+    expect(screenFor('ready', { ...fresh, name: '' }, '', false)).toEqual({ name: 'name' });
+    expect(screenFor('ready', me(), '#/guide', true)).toEqual({ name: 'guide' });
+  });
+});

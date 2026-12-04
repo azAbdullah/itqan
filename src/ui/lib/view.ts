@@ -52,18 +52,20 @@ export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
 export type Tab = 'today' | 'log' | 'amount' | 'more';
 export type Phase = 'loading' | 'signin' | 'error' | 'ready';
 export type Screen =
-  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' | 'stats' }
+  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' | 'stats' | 'guide' }
   | { name: 'day'; day: string };
 
 export const tabOf = (s: Screen): Tab | null =>
   s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' || s.name === 'admin' ? 'more' : s.name === 'amount' ? 'amount'
     : s.name === 'today' || s.name === 'excuses' || s.name === 'stats' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
 
-export function screenFor(phase: Phase, me: Me | null, hash: string): Screen {
+export function screenFor(phase: Phase, me: Me | null, hash: string, guideSeen = true): Screen {
   if (phase !== 'ready') return { name: phase };
   if (!me) return { name: 'loading' };
   // Nothing opens before the user writes a name; Google's is never taken.
   if (me.name === '' && me.state !== 'revoked') return { name: 'name' };
+  // A new account reads how it works once, after its name and before the setup.
+  if ((me.state === 'setup' && !guideSeen) || hash === '#/guide') return { name: 'guide' };
   // Hiding it is not protection: the server refuses everyone else.
   if (hash === '#/admin' && me.isAdmin) return { name: 'admin' };
   // Setup and revoked accounts have nothing else to open.

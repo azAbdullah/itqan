@@ -10,6 +10,7 @@ import { Excuses } from './screens/Excuses';
 import { Amount, Settings } from './screens/Settings';
 import { NameScreen } from './screens/Name';
 import { Stats } from './screens/Stats';
+import { Guide, GUIDE_KEY } from './screens/Guide';
 import { Setup } from './screens/Setup';
 import { Today } from './screens/Today';
 
@@ -59,6 +60,7 @@ function More({ onClose }: { onClose: () => void }) {
       <div class="who"><span class="disc"><Icon name="user" /></span><span><strong>{me.name}</strong><bdi dir="ltr" class="hint">{me.email}</bdi></span></div>
       <div class="tiles">
         <a class="tile" href="#/settings" onClick={onClose}><span class="disc"><Icon name="gear" /></span>الإعدادات</a>
+        <a class="tile" href="#/guide" onClick={onClose}><span class="disc"><Icon name="info" /></span>كيف يعمل إتقان</a>
         {me.state === 'active' && <a class="tile" href="#/excuses" onClick={onClose}><span class="disc"><Icon name="calendar" /></span>الأعذار</a>}
         <button type="button" class="tile" onClick={() => { chooseTheme(store.deps.local, dark ? 'light' : 'dark'); onClose(); }}><span class="disc"><Icon name={dark ? 'sun' : 'moon'} /></span>{dark ? 'الوضع النهاري' : 'الوضع الليلي'}</button>
         {me.isAdmin && <a class="tile" href="#/admin" onClick={onClose}><span class="disc"><Icon name="shield" /></span>الأدمن</a>}
@@ -73,7 +75,8 @@ export function App() {
   const hash = useHash();
   const [more, setMore] = useState(false);
   const me = s.me;
-  const screen = screenFor(s.phase, me, hash);
+  const [guideSeen, setGuideSeen] = useState(() => { try { return store.deps.local.getItem(GUIDE_KEY) !== null; } catch { return true; } });
+  const screen = screenFor(s.phase, me, hash, guideSeen);
   const tab = tabOf(screen);
   // A newly closed day makes the loaded log out of date.
   const log = useLog(me ? userId(me) : '', `${me?.today?.day}:${me?.today?.verdict}:${me?.state}`);
@@ -94,6 +97,7 @@ export function App() {
       case 'amount': return <Amount me={me!} />;
       case 'excuses': return <Excuses me={me!} />;
       case 'stats': return <Stats me={me!} />;
+      case 'guide': return <Guide first={hash !== '#/guide'} onDone={() => setGuideSeen(true)} />;
       case 'settings': return <Settings me={me!} />;
       case 'revoked': return <Revoked me={me!} />;
       default: return <Suspended me={me!} />;
