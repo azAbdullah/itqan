@@ -6,7 +6,8 @@ import { isRetryable, UserState } from './state';
 
 const CSP = [
   `default-src 'none'`, `script-src 'self'`, `style-src 'self'`, `img-src 'self' data:`, `font-src 'self'`,
-  `connect-src 'self'`, `manifest-src 'self'`, `worker-src 'self'`, `base-uri 'none'`, `form-action 'self'`,
+  // Recordings play from blob: URLs made on the device; they are never fetched from anywhere.
+  `media-src blob:`, `connect-src 'self'`, `manifest-src 'self'`, `worker-src 'self'`, `base-uri 'none'`, `form-action 'self'`,
   `frame-ancestors 'none'`,
 ].join('; ');
 
@@ -17,7 +18,7 @@ function secure(response: Response): Response {
   h.set('X-Content-Type-Options', 'nosniff');
   h.set('X-Frame-Options', 'DENY');
   h.set('Referrer-Policy', 'no-referrer');
-  h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  h.set('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=()');
   h.set('Cross-Origin-Opener-Policy', 'same-origin');
   h.set('Cross-Origin-Resource-Policy', 'same-origin');
   h.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

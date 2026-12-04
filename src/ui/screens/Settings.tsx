@@ -17,13 +17,15 @@ function ConfigForm({ me }: { me: Me }) {
   const props = { value, errors: tried ? errors : {}, onChange: (p: Partial<Draft>) => setValue((v) => ({ ...v, ...p })) };
   const save = () => {
     setTried(true);
-    if (Object.keys(errors).length === 0) void store.write({ type: 'config', config: toConfig(value) });
+    // The amount belongs to «تغيير المقدار»: the one in force is kept, never a stale copy from this form.
+    if (Object.keys(errors).length === 0) void store.write({ type: 'config', config: { ...toConfig(value), dailyUnits: me.config!.dailyUnits } });
   };
   return (
     <section class="card">
       <h2>إعدادات البرنامج</h2>
       <p class="hint">أي تغيير يسري من يوم البرنامج التالي، ولا يغيّر مهلة اليوم المفتوح.</p>
-      <AmountField {...props} /><PlaceFields {...props} />
+      <p class="hint">مقدار الحفظ يُغيَّر من «تغيير المقدار».</p>
+      <PlaceFields {...props} />
       <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite} onClick={save}>حفظ الإعدادات</Button>
     </section>
   );
@@ -118,7 +120,7 @@ export function Amount({ me }: { me: Me }) {
       <Title>تغيير المقدار</Title>
       <section class="card">
         <AmountField value={value} errors={{}} onChange={(p) => setValue((v) => ({ ...v, ...p }))} />
-        <p class="hint">يتغير ورد حفظ اليوم فورًا إن لم تضغط «إتمام» ولم يكن على اليوم عذر، وإلا فمن يوم البرنامج التالي. ثلاث مرات في اليوم على الأكثر.</p>
+        <p class="hint">يتغير ورد حفظ اليوم فورًا إن لم تضغط «إتمام» ولم يكن على اليوم عذر، وإلا فمن يوم البرنامج التالي. خمس مرات في اليوم على الأكثر.</p>
         <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite || !changed} onClick={() => void store.write({ type: 'config', config: toConfig(value) })}>تعديل</Button>
       </section>
       <ReviewDaysCard me={me} />

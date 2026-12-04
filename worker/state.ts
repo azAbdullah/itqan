@@ -97,7 +97,7 @@ export function isRetryable(e: unknown): boolean {
  * One user's state in memory. settle() and the action methods change it; commit() writes all
  * the changes in one batch guarded by the version that was read.
  */
-export const NAME_CHANGES = 2, NAME_WINDOW_MS = 30 * 86_400_000, AMOUNT_CHANGES = 3, EXPORT_EVERY_MS = 7 * 86_400_000;
+export const NAME_CHANGES = 2, NAME_WINDOW_MS = 30 * 86_400_000, AMOUNT_CHANGES = 5, EXPORT_EVERY_MS = 7 * 86_400_000;
 
 export class UserState {
   private dirty = false;
@@ -427,7 +427,7 @@ export class UserState {
     this.record(now, 'config', this.last?.day ?? this.programDay(now), { reviewDays: days });
   }
 
-  /** The daily amount changes at most three times in a program day. */
+  /** The daily amount changes at most five times in a program day. */
   private async limitAmount(today: Day, now: number): Promise<void> {
     const start = boundsOf(today, this.place(today)).start;
     const row = await this.db.prepare(`SELECT count(*) AS n FROM

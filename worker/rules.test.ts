@@ -642,10 +642,12 @@ describe('config', () => {
     expect(next.today).toMatchObject({ day: after(1), dhuhr: boundsOf(after(1), rabat).dhuhr });
   });
 
-  it('the amount changes the open day at once, up and down, at most three times a day', async () => {
+  it('the amount changes the open day at once, up and down, at most five times a day', async () => {
     const { w, u } = await started();
     expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 6 })).body.today.hifz).toEqual([1, 2, 3, 4, 5, 6]);
     expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 2 })).body.today.hifz).toEqual([1, 2]);
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 8 })).body.today.hifz).toHaveLength(8);
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 4 })).body.today.hifz).toHaveLength(4);
     expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 12 })).body.today.hifz).toHaveLength(12);
     expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 2 })).body).toEqual({ error: 'amount_limit' });
     expect(JSON.parse(w.sql(`SELECT assignment FROM days WHERE day = '${D}'`)[0].assignment).hifz).toHaveLength(12);

@@ -307,3 +307,8 @@ body, .card, .inset, .step-body, .step-n, .disc, .topbar, .tabs { transition: ba
 .periods { font-size: .8rem; }
 .periods td:last-child { text-align: start; white-space: nowrap; }
 .bar { inline-size: 3.5rem; block-size: .55rem; margin-inline-end: .3rem; vertical-align: middle; accent-color: var(--done); }
+.recordings { list-style: none; padding: 0; display: grid; gap: .6rem; }
+.recordings li { display: grid; gap: .3rem; border: 1px solid var(--line); border-radius: .8rem; padding: .5rem; }
+.recordings audio { inline-size: 100%; }
+.scroll-x { overflow-x: auto; }
+.periods th { white-space: nowrap; }

@@ -45,13 +45,13 @@ function Periods({ me, s }: { me: Me; s: StatsData }) {
         <button type="button" aria-pressed={cal === 'gregorian'} onClick={() => pick('gregorian')}>ميلادي</button>
       </div>}
       {rows.length === 0 ? <p>لا أيام مغلقة بعد.</p> : (
-        <table class="week periods">
+        <div class="scroll-x"><table class="week periods">
           <thead><tr><th>{tab === 'week' ? 'الأسبوع' : 'الشهر'}</th><th>إتمام</th><th>استدراك</th><th>بعذر</th><th>تفريط</th><th>صفحات</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.label}><th>{r.label}</th><td>{num(r.done)}</td><td>{num(r.caught_up)}</td><td>{num(r.excused)}</td><td>{num(r.missed)}</td>
               <td><progress class="bar" value={r.pages} max={most} aria-hidden="true" />{num(r.pages)}</td></tr>
           ))}</tbody>
-        </table>
+        </table></div>
       )}
     </section>
   );

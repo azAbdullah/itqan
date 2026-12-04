@@ -556,6 +556,8 @@ describe('responses', () => {
       expect(csp).toContain(`default-src 'none'`);
       expect(csp).not.toMatch(/unsafe|\*|https?:/);
       expect(r.headers.get('X-Frame-Options')).toBe('DENY');
+      // The microphone only for this site (recordings stay on the device); camera and location never.
+      expect(r.headers.get('Permissions-Policy')).toBe('camera=(), microphone=(self), geolocation=(), payment=()');
       expect(r.headers.get('Strict-Transport-Security')).toBeTruthy();
     }
     expect((await u.get('/api/me')).headers.get('Cache-Control')).toBe('no-store');
