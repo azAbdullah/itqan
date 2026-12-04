@@ -151,7 +151,7 @@ describe('completing', () => {
     const t = setup(json(me()), json(me({ today: today({ verdict: 'done' }) })));
     await t.store.boot();
     await t.store.write(COMPLETE);
-    expect(t.store.state.result).toEqual({ day: '2026-12-02', verdict: 'done' });
+    expect(t.store.state.result).toEqual({ day: '2026-12-02', verdict: 'done', late: false });
   });
   it('after a catch-up reads the closed day from the log and opens the new day', async () => {
     const t = setup(json(me({ today: today({ isGrace: true, verdict: 'grace' }) })), json(me({ today: today({ day: '2026-12-03' }) })),
@@ -165,7 +165,7 @@ describe('completing', () => {
     const t = setup(json(me()), json(me({ today: today({ day: '2026-12-03' }) })), 'fail');
     await t.store.boot();
     await t.store.write(COMPLETE);
-    expect(t.store.state.result).toEqual({ day: '2026-12-02', verdict: null });
+    expect(t.store.state.result).toEqual({ day: '2026-12-02', verdict: null, late: false });
   });
   it('takes the clock offset from reads only', async () => {
     const t = setup(json(me()), json(me({ serverNow: 1 })));

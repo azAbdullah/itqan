@@ -402,6 +402,8 @@ describe('day rule', () => {
     const c = await u.post('/api/complete', { day: D });
     expect(verdicts(w)[D]).toBe('excused');
     expect(c.body.today).toMatchObject({ day: after(1), hifz: [1, 2], isRepeat: false });
+    // Completed between fajr and dhuhr: shown as «بعذر + استدراك»; the stored verdict is unchanged.
+    expect((await u.get('/api/log')).body.days[0]).toMatchObject({ day: D, verdict: 'excused', lateExcuse: true });
   });
 
   it('an excuse needs a written reason, kept in the log', async () => {
@@ -411,7 +413,7 @@ describe('day rule', () => {
     expect((await u.post('/api/excuse', { day: D, reason: '  مرض <b>شديد</b>\n اليوم ' })).status).toBe(200);
     await u.doAll(false);
     await u.post('/api/complete', { day: D });
-    expect((await u.get('/api/log')).body.days[0]).toMatchObject({ verdict: 'excused', excuseReason: 'مرض <b>شديد</b> اليوم' });
+    expect((await u.get('/api/log')).body.days[0]).toMatchObject({ verdict: 'excused', excuseReason: 'مرض <b>شديد</b> اليوم', lateExcuse: false });
     expect((await u.get('/api/export')).body.days[0].excuseReason).toBe('مرض <b>شديد</b> اليوم');
     void w;
   });
@@ -868,7 +870,7 @@ describe('log and export', () => {
     } while (next);
     expect(seen).toEqual([...Array(50)].map((_, i) => after(49 - i)));
     const first = (await u.get('/api/log')).body.days[0];
-    expect(Object.keys(first).sort()).toEqual(['cancelledMiss', 'completedAt', 'day', 'doneAt', 'excuseAt', 'excuseReason', 'hifz', 'hifzTarget', 'isRepeat', 'rabt', 'repeat', 'review', 'verdict']);
+    expect(Object.keys(first).sort()).toEqual(['cancelledMiss', 'completedAt', 'day', 'doneAt', 'excuseAt', 'excuseReason', 'hifz', 'hifzTarget', 'isRepeat', 'lateExcuse', 'rabt', 'repeat', 'review', 'verdict']);
   });
 
   it('exports everything, across pages', async () => {
@@ -878,7 +880,7 @@ describe('log and export', () => {
     for (let i = 0; i < 6; i++) await u.me();
     const r = await u.get('/api/export');
     expect(r.headers.get('Content-Disposition')).toContain('attachment');
-    expect(r.body).toMatchObject({ name: 'a', email: 'a@x.test' });
+    expect(r.body).toMatchObject({ name: '', email: 'a@x.test' });
     expect(r.body.memorized).toHaveLength(1208);
     expect(r.body.days).toHaveLength(350);
     expect(r.body.days[0]).toMatchObject({ day: D, verdict: 'missed', assignment: { hifz: [] } });

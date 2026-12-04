@@ -16,7 +16,7 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D, reason: 'سفر' }],
   ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }], ['POST', '/api/rest', { extend: true }],
   ['POST', '/api/finish', { day: D, hifz: true, target: 40 }], ['POST', '/api/excuses', { from: D, to: D, kind: 'travel', details: 'سفر' }],
-  ['POST', '/api/excuses/end', { id: 'x' }], ['POST', '/api/undo', { day: D }],
+  ['POST', '/api/excuses/end', { id: 'x' }], ['POST', '/api/undo', { day: D }], ['POST', '/api/name', { name: 'n' }],
   ['POST', '/api/admin/invite', { email: 'z@x.test', action: 'add', reason: 'r' }], ['POST', '/api/admin/user', { userId: 'x', action: 'suspend', reason: 'r' }],
   ['POST', '/api/admin/cancel', { userId: 'x', day: D, reason: 'r' }], ['POST', '/api/admin/publish', { kind: 'hijri', value: 0, reason: 'r' }],
   ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
@@ -87,6 +87,7 @@ describe('one user cannot reach another', () => {
     const w = new World(), a = await w.user('alpha'), b = await w.user('beta');
     await a.setup(CONFIG, [{ fromPage: 1, toPage: 20 }]);
     await b.setup(CONFIG, []);
+    await a.post('/api/name', { name: 'alpha' });
     await a.doAll();
     const key = randomUUID();
     await a.post('/api/excuse', { day: D, reason: 'سفر' }, { key });
@@ -180,16 +181,30 @@ describe('forged input', () => {
     expect((await u.call('GET', '/api')).status).toBe(404);
   });
 
-  it('text from Google is only ever data', async () => {
+  it('takes nothing from Google but the address, and a written name is only ever data', async () => {
     const w = new World();
     w.invite('a@x.test');
     const name = `<script>alert(1)</script>'); DROP TABLE users;--`;
-    const r = await w.googleLogin({ name });
+    const r = await w.googleLogin({ name, picture: 'https://x.test/p.png', given_name: 'G' });
     const cookie = r.headers.getSetCookie().find((c) => c.startsWith('__Host-session='))!.split(';')[0]!;
     const me = await w.request('/api/me', { headers: { Cookie: cookie } });
     expect(me.headers.get('Content-Type')).toContain('application/json');
     expect(me.headers.get('X-Content-Type-Options')).toBe('nosniff');
-    expect((await me.json() as { name: string }).name).toBe(name);
+    expect((await me.json() as { name: string }).name).toBe('');
+    expect(JSON.stringify(w.sql('SELECT * FROM users'))).not.toMatch(/script|x\.test\/p|"G"/);
+    const u = await w.login('a', 'sub-a');
+    expect((await u.post('/api/name', { name })).body).toMatchObject({ name });
+    expect(w.sql('SELECT name FROM users')).toEqual([{ name }]);
+    // Signing in again keeps the written name.
+    await w.login('a', 'sub-a');
+    expect(w.sql('SELECT name FROM users')).toEqual([{ name }]);
+  });
+
+  it('a name is 1 to 50 characters of text', async () => {
+    const w = new World(), u = await w.user('a');
+    for (const name of ['', '   ', 5, null, 'x'.repeat(51), 'a\u0000b']) expect((await u.post('/api/name', { name })).body).toEqual({ error: 'bad_request' });
+    expect((await u.post('/api/name', { name: '  عبد\n الله ' })).body).toMatchObject({ name: 'عبد الله' });
+    expect((await u.post('/api/name', { name: 'x'.repeat(50) })).status).toBe(200);
   });
 });
 
@@ -230,6 +245,7 @@ describe('Google login', () => {
     const q = new URL(r.headers.get('Location')!).searchParams;
     expect(Object.fromEntries(q)).toMatchObject({
       client_id: CLIENT, response_type: 'code', code_challenge_method: 'S256', redirect_uri: `${ORIGIN}/auth/callback`,
+      scope: 'openid email', // no profile: Google's name and picture are never asked for
     });
     for (const k of ['state', 'nonce', 'code_challenge']) expect(q.get(k)).toMatch(/^[\w-]{43}$/);
     expect((await w.googleLogin()).headers.get('Location')).toBe('/');
@@ -483,7 +499,7 @@ describe('dev login', () => {
     expect(r.status).toBe(302);
     const cookie = r.headers.get('Set-Cookie')!.split(';')[0]!;
     const me = await w.request('/api/me', { headers: { Cookie: cookie } }, 'http://localhost:8787');
-    expect(await me.json()).toMatchObject({ state: 'setup', isAdmin: true, name: 'admin' });
+    expect(await me.json()).toMatchObject({ state: 'setup', isAdmin: true, name: '' });
     // The same database and cookie are worthless in production.
     w.env.APP_ORIGIN = ORIGIN;
     expect((await w.request('/api/me', { headers: { Cookie: cookie } }, ORIGIN)).status).toBe(401);

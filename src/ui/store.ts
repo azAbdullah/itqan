@@ -22,7 +22,8 @@ export type Write =
   | { type: 'undo'; day: Day }
   | { type: 'focus'; focus: Focus | null }
   | { type: 'rest' }
-  | { type: 'pledge'; version: number };
+  | { type: 'pledge'; version: number }
+  | { type: 'name'; name: string };
 
 export interface Notice { tone: 'ok' | 'bad' | 'warn'; text: string }
 
@@ -40,7 +41,7 @@ export interface State {
   /** An attempt whose outcome is unknown. */
   unclear: Write | null;
   /** A day closed here. The verdict is null until the server states it. */
-  result: { day: Day; verdict: LogVerdict | null } | null;
+  result: { day: Day; verdict: LogVerdict | null; late?: boolean } | null;
   online: boolean;
   update: (() => void) | null;
 }
@@ -64,6 +65,7 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'focus': return post('/api/focus', { focus: w.focus });
     case 'rest': return post('/api/rest', { extend: true });
     case 'pledge': return post('/api/pledge', { version: w.version });
+    case 'name': return post('/api/name', { name: w.name });
   }
 }
 
@@ -88,11 +90,13 @@ export function isRecorded(w: Write, me: Me): boolean {
     case 'focus': return JSON.stringify(me.focus.next ? me.focus.next.focus : me.focus.current) === JSON.stringify(w.focus);
     case 'rest': return me.rest !== null && !me.rest.canExtend;
     case 'pledge': return me.state === 'awaiting_approval' || me.state === 'active';
+    case 'name': return me.name === w.name;
   }
 }
 
 const SAVED: Partial<Record<Write['type'], string>> = {
   setup: 'حُفظت إعداداتك.',
+  name: 'حُفظ اسمك.',
   config: 'حُفظت الإعدادات على الخادم، وتسري من يوم البرنامج التالي.',
   done: 'سجّل الخادم الورد.',
   excuse: 'سُجّل العذر عن الحفظ. أكمل بقية أورادك ثم اضغط «إتمام».',
@@ -263,13 +267,13 @@ export class AppStore {
   private async closed(day: Day): Promise<void> {
     const t = this.state.me?.today;
     const verdict = t?.day === day ? closedVerdict(t.verdict) : null;
-    this.set({ result: { day, verdict } });
+    this.set({ result: { day, verdict, late: verdict === 'excused' && !!t?.isGrace } });
     if (verdict) return;
     const epoch = this.epoch;
     const reply = await call(this.deps.fetch, { method: 'GET', path: '/api/log' });
     if (epoch !== this.epoch || reply.kind !== 'ok') return;
     const found = parseLog(reply.data)?.days.find((d) => d.day === day);
-    if (found) this.set({ result: { day, verdict: found.verdict } });
+    if (found) this.set({ result: { day, verdict: found.verdict, late: found.lateExcuse } });
   }
 
   private accept(me: Me, offset = this.state.offset): void {

@@ -58,7 +58,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
       day: addDays(day, -1 - i), verdict, cancelledMiss: i === 3, isRepeat: i % 5 === 4,
       repeat: [100 - i, 101 - i], rabt: span(20, 40), review: i === 5 ? tahzib(1) : span(1, 4).map((unit) => ({ unit })), hifz: [102 - i, 103 - i],
       doneAt: verdict === 'missed' ? { repeat: at } : { repeat: at, rabt: at, review: at, ...(verdict === 'excused' ? {} : { hifz: at }) },
-      excuseAt: verdict === 'excused' ? at : null, excuseReason: verdict === 'excused' ? 'سبب تجريبي' : null, completedAt: ['done', 'caught_up', 'excused'].includes(verdict) ? at : null, hifzTarget: verdict === 'done' ? 40 : null,
+      excuseAt: verdict === 'excused' ? at : null, excuseReason: verdict === 'excused' ? 'سبب تجريبي' : null, completedAt: ['done', 'caught_up', 'excused'].includes(verdict) ? at : null, hifzTarget: verdict === 'done' ? 40 : null, lateExcuse: verdict === 'excused' && i % 2 === 0,
     };
   });
 
@@ -103,7 +103,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
         p.completedAt = now;
         const verdict = judge(lists, p, b, now);
         if (now >= b.fajr) {
-          log.unshift({ day, verdict: verdict as LogVerdict, cancelledMiss: false, isRepeat: false, ...lists, doneAt: { ...p.doneAt }, excuseAt: p.excuseAt ?? null, excuseReason: null, completedAt: now, hifzTarget: 40 });
+          log.unshift({ day, verdict: verdict as LogVerdict, cancelledMiss: false, isRepeat: false, ...lists, doneAt: { ...p.doneAt }, excuseAt: p.excuseAt ?? null, excuseReason: null, completedAt: now, hifzTarget: 40, lateExcuse: false });
           day = addDays(day, 1);
           b = bounds(false);
           p.doneAt = {}; delete p.completedAt; delete p.excuseAt;

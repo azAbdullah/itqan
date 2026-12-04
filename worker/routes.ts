@@ -1,7 +1,7 @@
 import type { Method } from '../src/domain/clock';
 import type { Day } from '../src/domain/dates';
 import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
-import { WIRDS, type WirdKind } from '../src/domain/verdict';
+import { lateExcuse, WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
 import type { AccountState, Config, ExcuseKind, HifzTarget, LegacyRow, LogDay, LogVerdict, PriorRange } from '../src/shared/api';
 import * as admin from './admin';
@@ -14,12 +14,13 @@ const CITY_INTERVAL = 7 * 86_400_000;
 const LOG_PAGE = 30;
 const EXPORT_PAGE = 300;
 const ATTEMPTS = 4;
+export const NAME_MAX = 50;
 
 const EXCUSES: readonly ExcuseKind[] = ['illness', 'travel', 'exams', 'other'];
 const READERS: AccountState[] = ['setup', 'active', 'suspended', 'awaiting_approval'];
 const EVERYONE: AccountState[] = [...READERS, 'revoked'];
 
-type Action = (state: UserState, body: Record<string, unknown>, now: number) => Promise<void> | void;
+type Action = (state: UserState, body: Record<string, unknown>, now: number, user: Authorized['session']['user']) => Promise<void> | void;
 interface Endpoint extends Route {
   action?: Action;
   handle?: (env: Env, auth: Authorized, url: URL, now: number) => Promise<Response>;
@@ -28,6 +29,11 @@ interface Endpoint extends Route {
 export const ENDPOINTS: Endpoint[] = [
   { method: 'GET', path: '/api/me', states: EVERYONE },
   { method: 'GET', path: '/api/log', states: READERS, query: ['before'], handle: log },
+  {
+    // The only name kept is the one the user writes; Google's is never asked for.
+    method: 'POST', path: '/api/name', states: READERS, fields: ['name'], keyed: true,
+    action: (s, b, _now, user) => s.rename(user, parseReason(b.name, NAME_MAX)),
+  },
   { method: 'GET', path: '/api/export', states: EVERYONE, limit: 'export', handle: exportAll },
   {
     method: 'POST', path: '/api/setup', states: ['setup'], fields: ['config', 'prior'], keyed: true,
@@ -132,7 +138,7 @@ async function run(env: Env, deps: Deps, endpoint: Endpoint, { session, body, ke
     let status = 200, response: string;
     try {
       requireState(endpoint, state.state(user, now));
-      await endpoint.action?.(state, body, now);
+      await endpoint.action?.(state, body, now, user);
       // A catch-up opens the next day, and setup the first one, in the same batch.
       if (endpoint.action) await state.settle(now);
       response = JSON.stringify(state.me(user, '', now));
@@ -287,7 +293,7 @@ async function log(env: Env, { session }: Authorized, url: URL): Promise<Respons
     return {
       day: d.day, verdict: d.verdict as LogVerdict, cancelledMiss: d.verdict === 'missed' && gone.has(d.day),
       isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, excuseAt: d.excuseAt, excuseReason: d.excuseReason, completedAt: d.completedAt,
-      hifzTarget: d.hifzTarget,
+      hifzTarget: d.hifzTarget, lateExcuse: lateExcuse(d.verdict, d.completedAt, d.bounds?.fajr),
     };
   });
   return json({ days: page, next: days!.results.length > LOG_PAGE ? page[page.length - 1]!.day : null });

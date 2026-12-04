@@ -92,7 +92,7 @@ function DayCard({ d }: { d: LogDay }) {
   return (
     <li>
       <a class={`card day l-${d.verdict}`} href={`#/log/${d.day}`}>
-        <div class="day-head"><span class="day-name">{dayName(d.day)}</span><Verdict verdict={d.verdict} cancelled={d.cancelledMiss} /></div>
+        <div class="day-head"><span class="day-name">{dayName(d.day)}</span><Verdict verdict={d.verdict} cancelled={d.cancelledMiss} late={d.lateExcuse} /></div>
         <Cells hifz={text(d.hifz)} repeat={text(d.repeat)} rabt={text(d.rabt)} review={d.review.length ? formatRanges(d.review).text : null} />
         <span class="hint">{[d.completedAt !== null && `الإتمام ${time(d.completedAt)}`, d.excuseAt !== null && (d.excuseReason ? `العذر: ${d.excuseReason}` : 'عذر عن الحفظ'), d.hifzTarget === 30 && 'حفظ قديم ضعيف (٣٠)', d.isRepeat && 'إعادة', 'اضغط للتفاصيل'].filter(Boolean).join('، ')}</span>
       </a>
@@ -178,7 +178,7 @@ export function DayDetail({ log, day }: { log: LogState; day: string }) {
       {d && (
         <>
           <section class="card">
-            <Verdict verdict={d.verdict} cancelled={d.cancelledMiss} />
+            <Verdict verdict={d.verdict} cancelled={d.cancelledMiss} late={d.lateExcuse} />
             {d.isRepeat && <p>ورد معاد بعد تفريط.</p>}
             <p>{d.completedAt !== null ? `ضُغط «إتمام»: ${dateTime(d.completedAt)}` : 'لم يُضغط «إتمام».'}</p>
             {d.excuseAt !== null && <p>سُجّل عذر عن الحفظ: {dateTime(d.excuseAt)}{d.excuseReason && <>. السبب: {d.excuseReason}</>}</p>}

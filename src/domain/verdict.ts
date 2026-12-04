@@ -48,3 +48,10 @@ export function canExcuse(a: Assignment, p: Progress, b: Bounds, now: number): b
   return isOpen(a, p, b, now) && a.hifz.length > 0 && p.doneAt.hifz === undefined &&
     p.excuseAt === undefined;
 }
+
+/**
+ * An excused day completed between its fajr and dhuhr: shown as «بعذر + استدراك».
+ * Display only; the stored verdict stays 'excused'. Days imported without a time stay «إتمام بعذر».
+ */
+export const lateExcuse = (verdict: string | null, completedAt: number | null, fajr: number | null | undefined): boolean =>
+  verdict === 'excused' && completedAt !== null && fajr !== null && fajr !== undefined && completedAt >= fajr;

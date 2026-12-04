@@ -4,7 +4,7 @@ import { boundsOf, hijriMonth, programDay, type Place } from './clock';
 import { addDays, daysBetween } from './dates';
 import { standing, type StandingEvent } from './standing';
 import { focusPages, JUZ_START, SURAHS, surahsOn, type Focus } from './quran';
-import { canComplete, canExcuse, judge, type Progress } from './verdict';
+import { canComplete, canExcuse, judge, lateExcuse, type Progress } from './verdict';
 import {
   freshAssignment, memorize, nextHifz, pageOf, repeatAssignment, splitEvenly, tahzib, UNITS,
   type Plan, type Unit,
@@ -336,5 +336,15 @@ describe('choosing a surah or juz', () => {
           expect(incomplete.length).toBeLessThanOrEqual(1);
         }
       }), { numRuns: 60 });
+  });
+});
+
+describe('lateExcuse', () => {
+  it('is an excused day completed at or after its fajr', () => {
+    expect(lateExcuse('excused', 100, 100)).toBe(true);
+    expect(lateExcuse('excused', 99, 100)).toBe(false);
+    expect(lateExcuse('excused', null, 100)).toBe(false); // imported, no time
+    expect(lateExcuse('excused', 100, null)).toBe(false);
+    expect(lateExcuse('caught_up', 100, 50)).toBe(false);
   });
 });

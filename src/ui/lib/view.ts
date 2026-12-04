@@ -9,6 +9,7 @@ export const WIRD_ORDER: WirdKind[] = ['repeat', 'rabt', 'review', 'hifz'];
 export const VERDICT_NAME: Record<LogVerdict, string> = {
   done: 'إتمام', caught_up: 'استدراك', excused: 'إتمام بعذر', missed: 'تفريط', suspended: 'موقوف',
 };
+export const LATE_EXCUSE_NAME = 'بعذر + استدراك';
 
 /** Grows with every miss: 0 is calm, 4 (no chance left) is red. */
 export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
@@ -17,7 +18,7 @@ export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
 export type Tab = 'today' | 'log' | 'amount' | 'more';
 export type Phase = 'loading' | 'signin' | 'error' | 'ready';
 export type Screen =
-  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' }
+  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' }
   | { name: 'day'; day: string };
 
 export const tabOf = (s: Screen): Tab | null =>
@@ -27,6 +28,8 @@ export const tabOf = (s: Screen): Tab | null =>
 export function screenFor(phase: Phase, me: Me | null, hash: string): Screen {
   if (phase !== 'ready') return { name: phase };
   if (!me) return { name: 'loading' };
+  // Nothing opens before the user writes a name; Google's is never taken.
+  if (me.name === '' && me.state !== 'revoked') return { name: 'name' };
   // Hiding it is not protection: the server refuses everyone else.
   if (hash === '#/admin' && me.isAdmin) return { name: 'admin' };
   // Setup and revoked accounts have nothing else to open.

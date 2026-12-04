@@ -113,6 +113,8 @@ export interface LogDay {
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
   doneAt: Partial<Record<WirdKind, number>>; excuseAt: number | null; excuseReason: string | null; completedAt: number | null;
   hifzTarget: HifzTarget | null;
+  /** Excused and completed after its fajr (before dhuhr): «بعذر + استدراك». Display only. */
+  lateExcuse: boolean;
 }
 
 export type ErrorCode = 'unauthenticated' | 'not_invited' | 'forbidden' | 'bad_request'
@@ -127,6 +129,7 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/excuse   {day, reason}     -> Me (marks hifz excused; does not close the day)
  * POST   /api/finish   {day, hifz, target} -> Me (records every wird left and closes the day in one call;
  *        hifz is false only on an excused day, target is 30 or 40 with hifz and null without)
+ * POST   /api/name     {name}            -> Me (1-50 characters; the only name kept, Google's is never taken)
  * POST   /api/undo     {day}             -> Me (before fajr: the day is open again, as if complete was never pressed)
  * POST   /api/complete {day}             -> Me (the same for a day whose wirds are recorded; kept for older pages)
  * POST   /api/excuses  {from, to, kind, details} -> Me (from the open day on; lifts hifz only)

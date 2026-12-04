@@ -3,7 +3,7 @@ import { useContext, useEffect, useId, useRef, useState } from 'preact/hooks';
 import type { LogVerdict } from '../shared/api';
 import { dateTime } from './lib/format';
 import type { AppStore, State } from './store';
-import { VERDICT_NAME } from './lib/view';
+import { LATE_EXCUSE_NAME, VERDICT_NAME } from './lib/view';
 
 export const StoreContext = createContext<AppStore>(null as unknown as AppStore);
 
@@ -59,10 +59,10 @@ export const Icon = ({ name }: { name: IconName }) => (
 
 const VERDICT_ICON: Record<LogVerdict, IconName> = { done: 'check', caught_up: 'redo', excused: 'shield', missed: 'cross', suspended: 'pause' };
 
-export const Verdict = ({ verdict, cancelled }: { verdict: LogVerdict; cancelled?: boolean }) => (
-  <span class={`verdict v-${verdict}`}>
-    <Icon name={VERDICT_ICON[verdict] ?? 'dot'} />
-    {VERDICT_NAME[verdict] ?? verdict}{cancelled ? ' (أُلغي بعذر)' : ''}
+export const Verdict = ({ verdict, cancelled, late }: { verdict: LogVerdict; cancelled?: boolean; late?: boolean }) => (
+  <span class={`verdict v-${late ? 'caught_up' : verdict}`}>
+    <Icon name={late ? 'redo' : VERDICT_ICON[verdict] ?? 'dot'} />
+    {late ? LATE_EXCUSE_NAME : VERDICT_NAME[verdict] ?? verdict}{cancelled ? ' (أُلغي بعذر)' : ''}
   </span>
 );
 

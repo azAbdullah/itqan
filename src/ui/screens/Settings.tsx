@@ -5,6 +5,7 @@ import { checkConfig } from '../lib/setup';
 import { userId } from '../lib/storage';
 import { FocusCard } from './FocusCard';
 import { AmountField, PlaceFields, toConfig, type Draft } from './ConfigFields';
+import { NameForm } from './Name';
 
 function ConfigForm({ me }: { me: Me }) {
   const { store, s } = useApp();
@@ -99,6 +100,7 @@ export function Settings({ me }: { me: Me }) {
       <Title sub={<>{me.name} <bdi dir="ltr">{me.email}</bdi></>}>الإعدادات</Title>
       {me.state !== 'active' ? <Note tone="plain" icon="pause"><p>لا تُغيّر إعدادات البرنامج أثناء التوقيف.</p></Note>
         : me.config && <>{me.focus && <FocusCard key={JSON.stringify([me.focus.current, me.focus.next])} me={me} />}<ConfigForm key={userId(me)} me={me} /></>}
+      <section class="card" aria-label="الاسم"><h2>الاسم</h2><NameForm key={me.name} initial={me.name} /></section>
       <AccountTools />
     </>
   );

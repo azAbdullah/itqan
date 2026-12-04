@@ -7,7 +7,8 @@ const SESSION_MS = 30 * 86_400_000;
 const OAUTH_SECONDS = 600;
 const COOKIE = 'Path=/; HttpOnly; Secure; SameSite=Lax';
 
-interface Identity { sub: string; email: string; name: string }
+/** Only the account id and address are taken from Google; the user writes their own name. */
+interface Identity { sub: string; email: string }
 
 const redirect = (location: string, cookies: string[] = []): Response => {
   const headers = new Headers({ Location: location, 'Cache-Control': 'no-store' });
@@ -43,7 +44,7 @@ async function login(url: URL, env: Env, deps: Deps): Promise<Response> {
   const target = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   target.search = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${env.APP_ORIGIN}/auth/callback`,
-    response_type: 'code', scope: 'openid email profile', prompt: 'select_account',
+    response_type: 'code', scope: 'openid email', prompt: 'select_account',
     state, nonce, code_challenge: await sha256(verifier), code_challenge_method: 'S256',
   }).toString();
   // The browser's own cookie binds the flow to it; __Host- stops other subdomains planting one.
@@ -94,8 +95,7 @@ async function googleIdentity(request: Request, url: URL, env: Env, deps: Deps):
     if (typeof payload.nonce !== 'string' || !await sameText(payload.nonce, nonce)) throw new HttpError('unauthenticated');
     if (payload.email_verified !== true || typeof payload.email !== 'string') throw new HttpError('unauthenticated');
     if (!payload.sub || payload.sub.startsWith('dev:')) throw new HttpError('unauthenticated');
-    const name = typeof payload.name === 'string' ? payload.name.slice(0, 100) : '';
-    return { sub: payload.sub, email: payload.email.trim().toLowerCase(), name };
+    return { sub: payload.sub, email: payload.email.trim().toLowerCase() };
   } catch (e) {
     throw e instanceof errors.JOSEError ? new HttpError('unauthenticated') : e;
   }
@@ -106,7 +106,7 @@ export async function openSession(who: Identity, env: Env, now: number): Promise
   let user = await env.DB.prepare('SELECT id FROM users WHERE sub = ?').bind(who.sub).first<{ id: string }>();
   const statements: D1PreparedStatement[] = [];
   if (user) {
-    statements.push(env.DB.prepare('UPDATE users SET email = ?, name = ? WHERE id = ?').bind(who.email, who.name, user.id));
+    statements.push(env.DB.prepare('UPDATE users SET email = ? WHERE id = ?').bind(who.email, user.id));
   } else {
     const isAdmin = !!env.ADMIN_SUB && who.sub === env.ADMIN_SUB;
     // An address opens one account only, even if Google later gives it to someone else.
@@ -116,8 +116,8 @@ export async function openSession(who: Identity, env: Env, now: number): Promise
     if (!isAdmin && !invite) throw new HttpError('not_invited');
     user = { id: crypto.randomUUID() };
     statements.push(
-      env.DB.prepare('INSERT INTO users (id, sub, email, name, invite_email, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(user.id, who.sub, who.email, who.name, invite?.email ?? null, now),
+      env.DB.prepare("INSERT INTO users (id, sub, email, name, invite_email, created_at) VALUES (?, ?, ?, '', ?, ?)")
+        .bind(user.id, who.sub, who.email, invite?.email ?? null, now),
       env.DB.prepare('INSERT INTO plan_state (user_id) VALUES (?)').bind(user.id));
   }
   const token = randomToken();
@@ -133,5 +133,5 @@ async function devLogin(url: URL, env: Env, now: number): Promise<Response> {
   if (!/^[a-z]{1,20}$/.test(name)) throw new HttpError('bad_request');
   const email = `${name}@example.test`;
   await env.DB.prepare('INSERT OR IGNORE INTO invites (email, created_at) VALUES (?, ?)').bind(email, now).run();
-  return redirect('/', [await openSession({ sub: `dev:${name}`, email, name }, env, now)]);
+  return redirect('/', [await openSession({ sub: `dev:${name}`, email }, env, now)]);
 }

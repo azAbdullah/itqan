@@ -98,6 +98,8 @@ export function isRetryable(e: unknown): boolean {
  */
 export class UserState {
   private dirty = false;
+  /** The name the user wrote, saved with the next commit; Google's name is never taken. */
+  private newName: string | null = null;
   private stepsLeft = MAX_STEPS;
   private newDays: DayRow[] = [];
   private changedDay: DayRow | null = null;
@@ -719,7 +721,7 @@ export class UserState {
     const state = this.state(user, now), s = this.currentStanding(now);
     const stopped = state === 'suspended' || state === 'awaiting_approval';
     return {
-      serverNow: now, csrf, name: user.name, email: user.email, isAdmin: user.isAdmin, state,
+      serverNow: now, csrf, name: this.newName ?? user.name, email: user.email, isAdmin: user.isAdmin, state,
       config: this.configs[this.configs.length - 1]?.config ?? null,
       today: state === 'active' ? this.today(now) : null,
       misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,
@@ -732,7 +734,12 @@ export class UserState {
 
   // --- writing ---
 
-  get changed(): boolean { return this.dirty; }
+  get changed(): boolean { return this.dirty || this.newName !== null; }
+
+  /** Writes nothing when the name is the same. */
+  rename(user: User, name: string): void {
+    if (name !== user.name) this.newName = name;
+  }
 
   /** When the cron next has work: the open day's dhuhr, or the moment the next day begins. */
   private nextDue(): number | null {
@@ -808,6 +815,7 @@ export class UserState {
           ON CONFLICT (user_id, effective_day) DO UPDATE SET config = excluded.config, created_at = excluded.created_at`,
         id, this.newConfig.effective, JSON.stringify(this.newConfig.config), this.newConfig.at));
     }
+    if (this.newName !== null) batch.push(q('UPDATE users SET name = ? WHERE id = ?', this.newName, id));
     if (remember) {
       batch.push(q(`INSERT INTO idempotency (user_id, key, request_hash, status, response, created_at)
           VALUES (?, ?, ?, ?, ?, ?)`,

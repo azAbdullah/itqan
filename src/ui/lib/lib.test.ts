@@ -187,7 +187,7 @@ describe('setup', () => {
 
 describe('log', () => {
   const day = (d: string, over: Partial<LogDay> = {}): LogDay => ({
-    day: d, verdict: 'done', cancelledMiss: false, isRepeat: false, repeat: [], rabt: [], review: [], hifz: [], doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, hifzTarget: null, ...over });
+    day: d, verdict: 'done', cancelledMiss: false, isRepeat: false, repeat: [], rabt: [], review: [], hifz: [], doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, hifzTarget: null, lateExcuse: false, ...over });
   it('filters by verdict and page', () => {
     const days = [day('1', { hifz: [9] }), day('2', { verdict: 'missed', review: [{ unit: 10 }] }), day('3')];
     expect(filterLog(days, 'all', 5).map((d) => d.day)).toEqual(['1', '2']);

@@ -314,12 +314,12 @@ function ExcuseBar({ me, today }: { me: Me; today: TodayData }) {
   );
 }
 
-function Result({ day, verdict, nextFajr }: { day: string; verdict: LogVerdict | null; nextFajr: number | null }) {
+function Result({ day, verdict, late, nextFajr }: { day: string; verdict: LogVerdict | null; late?: boolean; nextFajr: number | null }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => ref.current?.focus(), []);
   return (
     <section class="card result" tabIndex={-1} ref={ref} aria-label="نتيجة اليوم">
-      {verdict ? <><Verdict verdict={verdict} /><p class="lead">{RESULT[verdict]}</p></>
+      {verdict ? <><Verdict verdict={verdict} late={late} /><p class="lead">{late ? 'استُدرك اليوم بعذر قبل الظهر، ويُرحّل الحفظ.' : RESULT[verdict]}</p></>
         : <p class="lead">أُغلق هذا اليوم. تعذّرت قراءة حكمه الآن، وتجده في السجل.</p>}
       <p>{dayName(day)}</p>
       {nextFajr !== null && <p>فجر اليوم التالي: {dateTime(nextFajr)}</p>}
@@ -351,7 +351,6 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
   // On an excused day the steps count only when its hifz is marked as done.
   const stepsLeft = hifzOpen && (today.excuseAt === null || hifzMarked) ? HIFZ_STEPS.filter((x) => !d.draft.checks[stepKey(x.id)]).length : 0;
   const ready = working && v.remaining.length === 0 && stepsLeft === 0;
-  const page = groupPages(asItems(today.hifz))[0]?.page;
   const earlier = s.result && s.result.day !== today.day ? s.result : null;
   return (
     <div class={grace ? 'grace' : ''}>
@@ -376,7 +375,6 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
         <PlanList me={me} today={today} d={d} locked={!working} />
         {working && <Countdown label={grace ? 'الوقت المتبقي حتى الظهر' : 'الوقت المتبقي'} at={deadline(today)} />}
         {working && <Complete today={today} remaining={v.remaining} stepsLeft={stepsLeft} ready={ready} d={d} />}
-        {page && <div class="links"><a class="pill" href={`https://quran.com/page/${page}`} target="_blank" rel="noopener noreferrer"><Icon name="headphones" /> سماع وقراءة</a></div>}
       </section>
       {working && <p class="hint center-text">العلامات على هذا الجهاز وحده، ولا يصل الخادم شيء قبل «تأكيد إتمام البرنامج».</p>}
     </div>

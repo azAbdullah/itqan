@@ -8,6 +8,7 @@ import { Admin } from './screens/Admin';
 import { DayDetail, Log, useLog } from './screens/Log';
 import { Excuses } from './screens/Excuses';
 import { Amount, Settings } from './screens/Settings';
+import { NameScreen } from './screens/Name';
 import { Setup } from './screens/Setup';
 import { Today } from './screens/Today';
 
@@ -83,6 +84,7 @@ export function App() {
     switch (screen.name) {
       case 'signin': return <SignIn />;
       case 'error': return <Failed />;
+      case 'name': return <NameScreen />;
       case 'setup': return <Setup key={userId(me!)} />;
       case 'today': return <Today key={`${userId(me!)}:${me!.today!.day}`} me={me!} today={me!.today!} />;
       case 'log': return <Log log={log} />;
