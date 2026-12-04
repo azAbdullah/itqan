@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { STRONG_RABT, type Me, type StrongRabt } from '../../shared/api';
+import { STRONG_RABT, type Me, type ReviewDays, type StrongRabt } from '../../shared/api';
 import { Button, Choices, Note, Title, useApp } from '../components';
 import { num } from '../lib/format';
 import { checkConfig } from '../lib/setup';
@@ -80,6 +80,20 @@ function SignOut() {
   );
 }
 
+/** Days of a review cycle: 6 like Tikrar, or 7; from the next cycle. */
+function ReviewDaysCard({ me }: { me: Me }) {
+  const { store, s } = useApp();
+  const [days, setDays] = useState<ReviewDays>(me.reviewDays);
+  return (
+    <section class="card" aria-label="أيام دورة المراجعة">
+      <Choices legend="أيام دورة المراجعة" value={days} onChange={setDays}
+        options={[{ value: 6 as const, label: '٦ أيام', hint: 'مثل تكرار (موصى به)' }, { value: 7 as const, label: '٧ أيام', hint: 'مراجعة أخف كل يوم' }]} />
+      <p class="hint">يسري من الدورة القادمة: الدورة الجارية تكمل أجزاءها. بعد ختم المصحف تبقى المراجعة بالأحزاب السبعة.</p>
+      <Button kind="main" busy={s.busy === 'reviewDays'} disabled={!store.canWrite || days === me.reviewDays} onClick={() => void store.write({ type: 'reviewDays', days })}>حفظ</Button>
+    </section>
+  );
+}
+
 /** How long old strong pages stay in rabt; 30 like every page unless the load is too heavy. */
 export function StrongRabtCard({ me }: { me: Me }) {
   const { store, s } = useApp();
@@ -107,6 +121,7 @@ export function Amount({ me }: { me: Me }) {
         <p class="hint">يتغير ورد حفظ اليوم فورًا إن لم تضغط «إتمام» ولم يكن على اليوم عذر، وإلا فمن يوم البرنامج التالي. ثلاث مرات في اليوم على الأكثر.</p>
         <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite || !changed} onClick={() => void store.write({ type: 'config', config: toConfig(value) })}>تعديل</Button>
       </section>
+      <ReviewDaysCard me={me} />
       <StrongRabtCard me={me} />
     </>
   );

@@ -66,7 +66,7 @@ export function mockFromUrl(search: string): { fetch: Fetch; isOnline: () => boo
     const now = Date.now();
     if (state === 'boundary' && now >= b.fajr && day === day0) { day = addDays(day0, -1); b = { ...b, dhuhr: now + HOUR }; }
     return {
-      serverNow: now, csrf: 'mock', strongRabt: 30, exportDue: true, name: 'مستخدم تجريبي', email: 'mock@example.test', isAdmin: false, state: account, config,
+      serverNow: now, csrf: 'mock', strongRabt: 30, reviewDays: 6, exportDue: true, name: 'مستخدم تجريبي', email: 'mock@example.test', isAdmin: false, state: account, config,
       today: account !== 'active' ? null : {
         day, verdict: judge(lists, p, b, now), isGrace: now >= b.fajr, isRepeat: state === 'repeat', fajr: b.fajr, dhuhr: b.dhuhr, ...lists,
         doneAt: { ...p.doneAt }, excuseAt: p.excuseAt ?? null, excuseReason: p.excuseAt === undefined ? null : 'سفر: تجربة', canExcuse: canExcuse(lists, p, b, now),

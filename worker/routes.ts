@@ -80,6 +80,13 @@ export const ENDPOINTS: Endpoint[] = [
   },
   { method: 'GET', path: '/api/excuses', states: READERS, handle: excuses },
   {
+    method: 'POST', path: '/api/review-days', states: ['active'], fields: ['days'], keyed: true,
+    action: (s, b, now) => {
+      if (b.days !== 6 && b.days !== 7) throw new HttpError('bad_request');
+      return s.setReviewDays(b.days, now);
+    },
+  },
+  {
     method: 'POST', path: '/api/strong-rabt', states: ['active'], fields: ['days'], keyed: true,
     action: (s, b, now) => {
       if (!(STRONG_RABT as readonly unknown[]).includes(b.days)) throw new HttpError('bad_request');

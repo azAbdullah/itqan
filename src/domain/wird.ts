@@ -26,6 +26,8 @@ export interface Plan {
   /** Old strong pages and their rabt period; every other page has RABT_DAYS. */
   strong?: ReadonlySet<Unit>;
   strongRabt?: number;
+  /** Days of a review cycle, 6 or 7; a new cycle takes it, a running one keeps its parts. */
+  reviewDays?: number;
   /** Actual memorization day; null means memorized before using the app. */
   memorized: Map<Unit, Day | null>;
   /** Memorized units whose repeat wird has not been assigned yet. */
@@ -54,12 +56,12 @@ export function tahzib(index: number): ReviewItem[] {
 }
 
 /** Splits into near-equal parts without splitting a page across days. */
-export function splitEvenly(units: Unit[]): Unit[][] {
+export function splitEvenly(units: Unit[], days: number = REVIEW_DAYS): Unit[][] {
   const sorted = [...units].sort((a, b) => a - b);
   const pages = [...new Set(sorted.map(pageOf))];
-  const base = Math.floor(pages.length / REVIEW_DAYS), extra = pages.length % REVIEW_DAYS;
+  const base = Math.floor(pages.length / days), extra = pages.length % days;
   let at = 0;
-  return Array.from({ length: REVIEW_DAYS }, (_, i) => {
+  return Array.from({ length: days }, (_, i) => {
     const chosen = new Set(pages.slice(at, at += base + (i < extra ? 1 : 0)));
     return sorted.filter((u) => chosen.has(pageOf(u)));
   });
@@ -109,7 +111,7 @@ export function freshAssignment(plan: Plan, day: Day): { assignment: Assignment;
   const complete = plan.memorized.size === UNITS;
   let cycle = plan.cycle;
   if (!cycle || cycle.next >= (cycle.kind === 'even' ? cycle.parts.length : TAHZIB_DAYS)) {
-    cycle = complete ? { kind: 'tahzib', next: 0 } : { kind: 'even', next: 0, parts: splitEvenly(old) };
+    cycle = complete ? { kind: 'tahzib', next: 0 } : { kind: 'even', next: 0, parts: splitEvenly(old, plan.reviewDays ?? REVIEW_DAYS) };
   }
   // Pages move from rabt to review together when a cycle starts; until then they stay in
   // rabt, so no page is ever in neither.

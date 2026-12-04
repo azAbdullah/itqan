@@ -367,3 +367,25 @@ describe('old strong pages', () => {
     expect(pages(x.review.map((i) => i.unit)).every((p) => p <= 10)).toBe(true);
   });
 });
+
+describe('a review cycle of 6 or 7 days', () => {
+  it('a running cycle finishes with its parts; the next one is split by the new number', () => {
+    let plan: Plan = emptyPlan();
+    for (let p = 1; p <= 70; p++) plan = memorize(plan, page(p), '2026-09-01');
+    plan = { ...plan, pendingRepeat: new Set() };
+    const lengths: number[] = [];
+    for (let i = 0; i < 13; i++) {
+      // Changed to 7 during the fourth day of the first cycle.
+      const r = freshAssignment({ ...plan, reviewDays: i >= 3 ? 7 : 6 }, addDays('2026-12-01', i));
+      lengths.push(r.plan.cycle!.kind === 'even' ? r.plan.cycle!.parts.length : 0);
+      plan = r.plan;
+    }
+    expect(lengths).toEqual([6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7]);
+  });
+  it('with 6 the wird is exactly as before', () => {
+    let plan: Plan = emptyPlan();
+    for (let p = 1; p <= 40; p++) plan = memorize(plan, page(p), '2026-09-01');
+    plan = { ...plan, pendingRepeat: new Set() };
+    expect(freshAssignment({ ...plan, reviewDays: 6 }, '2026-12-01').assignment).toEqual(freshAssignment(plan, '2026-12-01').assignment);
+  });
+});

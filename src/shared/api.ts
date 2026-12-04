@@ -90,6 +90,7 @@ export type HifzTarget = 30 | 40;
 export type HifzKind = 'new' | 'weak' | 'strong';
 export const STRONG_RABT = [10, 15, 20, 30] as const;
 export type StrongRabt = typeof STRONG_RABT[number];
+export type ReviewDays = 6 | 7;
 
 export type AccountState = 'setup' | 'active' | 'suspended' | 'awaiting_approval' | 'revoked';
 
@@ -99,6 +100,8 @@ export interface Me {
   name: string; email: string; isAdmin: boolean;
   /** Days in rabt for old strong pages (default 30, like every other page). */
   strongRabt: StrongRabt;
+  /** Days of a review cycle (6 like Tikrar, or 7), from the next cycle. */
+  reviewDays: ReviewDays;
   /** Seven days since the last full download of the record: suggest keeping a copy. */
   exportDue: boolean;
   state: AccountState;
@@ -160,6 +163,7 @@ export interface ApiError { error: ErrorCode }
  *        hifz is false only on an excused day, target is 30 or 40 with hifz and null without)
  * GET    /api/stats                      -> Stats (week, streaks, every half page's state)
  * GET    /api/page?n=                    -> PageHistory (one page over the last 400 days)
+ * POST   /api/review-days {days}         -> Me (6 or 7 days a review cycle, from the next cycle)
  * POST   /api/strong-rabt {days}          -> Me (10, 15, 20 or 30 days in rabt for old strong pages, earlier ones too)
  * POST   /api/name     {name}            -> Me (1-50 characters; the only name kept, Google's is never taken)
  * POST   /api/undo     {day}             -> Me (before fajr: the day is open again, as if complete was never pressed)

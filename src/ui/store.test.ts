@@ -9,7 +9,7 @@ const today = (over: Partial<Today> = {}): Today => ({
   hifz: [3, 4], doneAt: {}, excuseAt: null, excuseReason: null, canExcuse: false, canComplete: true, canUndo: false, ...over,
 });
 const me = (over: Partial<Me> = {}): Me => ({
-  serverNow: 5000, csrf: 'token', strongRabt: 30, exportDue: false, name: 'n', email: 'a@x.test', isAdmin: false, state: 'active', config: null, today: today(),
+  serverNow: 5000, csrf: 'token', strongRabt: 30, reviewDays: 6, exportDue: false, name: 'n', email: 'a@x.test', isAdmin: false, state: 'active', config: null, today: today(),
   misses: [], chancesLeft: 4, suspendedSince: null, pledge: null, announcement: null, memorizedUnits: 0,
   focus: { current: null, leftPages: 0, next: null, halfPage: null, canChange: true }, rest: null, excuses: [], timeZone: null, hijriShift: 0, ...over,
 });

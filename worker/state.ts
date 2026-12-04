@@ -4,7 +4,7 @@ import { focusPages, type Focus } from '../src/domain/quran';
 import { LONG_SUSPENSION_DAYS, REST_DAYS, standing, type Standing, type StandingEvent } from '../src/domain/standing';
 import { canComplete, canExcuse, judge, required, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
 import { freshAssignment, memorize, nextHifz, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzKind, HifzTarget, LegacyRow, LogVerdict, Me, RestState, StrongRabt, Today } from '../src/shared/api';
+import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzKind, HifzTarget, LegacyRow, LogVerdict, Me, RestState, ReviewDays, StrongRabt, Today } from '../src/shared/api';
 import type { User } from './authorize';
 import { cityById } from './cities';
 import { HttpError } from './env';
@@ -39,7 +39,7 @@ interface PlanRecord {
   version: number; memorized_count: number; pending_repeat: string; cycle: string | null;
   city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
   focus: string | null; focus_started: number; focus_left: number; next_focus: string | null; half_page: number | null;
-  rest_until: Day | null; restart_on: Day | null; excuses: string; undo: string | null; strong_rabt: StrongRabt;
+  rest_until: Day | null; restart_on: Day | null; excuses: string; undo: string | null; strong_rabt: StrongRabt; review_days: ReviewDays;
 }
 /** The plan as it was before a day was completed. */
 interface Undo {
@@ -266,7 +266,7 @@ export class UserState {
       this.applyFocus(memorized, day, now);
       const fresh = freshAssignment({
         focus: this.focusNow(), dailyUnits: config.dailyUnits, memorized,
-        strong: this.strongUnits ?? new Set(), strongRabt: this.plan.strong_rabt,
+        strong: this.strongUnits ?? new Set(), strongRabt: this.plan.strong_rabt, reviewDays: this.plan.review_days,
         restUntil: this.plan.rest_until,
         pendingRepeat: this.pending(), cycle: this.plan.cycle === null ? null : JSON.parse(this.plan.cycle) as Cycle,
       } satisfies Plan, day);
@@ -416,6 +416,15 @@ export class UserState {
     this.plan.strong_rabt = days;
     this.dirty = true;
     this.record(now, 'config', this.last?.day ?? this.programDay(now), { strongRabt: days });
+  }
+
+  /** Days of the review cycle; the running cycle finishes as it is. */
+  async setReviewDays(days: ReviewDays, now: number): Promise<void> {
+    if (days === this.plan.review_days) return;
+    await this.limitChanges('config', now);
+    this.plan.review_days = days;
+    this.dirty = true;
+    this.record(now, 'config', this.last?.day ?? this.programDay(now), { reviewDays: days });
   }
 
   /** The daily amount changes at most three times in a program day. */
@@ -768,7 +777,7 @@ export class UserState {
     const state = this.state(user, now), s = this.currentStanding(now);
     const stopped = state === 'suspended' || state === 'awaiting_approval';
     return {
-      serverNow: now, csrf, name: this.newName ?? user.name, strongRabt: this.plan.strong_rabt,
+      serverNow: now, csrf, name: this.newName ?? user.name, strongRabt: this.plan.strong_rabt, reviewDays: this.plan.review_days,
       // A week after the last full download (or the account's start), keeping a copy is suggested.
       exportDue: now - (user.exportedAt ?? user.createdAt) >= EXPORT_EVERY_MS, email: user.email, isAdmin: user.isAdmin, state,
       config: this.configs[this.configs.length - 1]?.config ?? null,
@@ -815,10 +824,10 @@ export class UserState {
     if (this.dirty) {
       batch.push(q(`UPDATE plan_state SET version = version + 1, memorized_count = ?, pending_repeat = ?, cycle = ?,
           city_changed_at = ?, pledge_for = ?, next_due = ?, focus = ?, focus_started = ?, focus_left = ?,
-          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ?, undo = ?, strong_rabt = ? WHERE user_id = ?`,
+          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ?, undo = ?, strong_rabt = ?, review_days = ? WHERE user_id = ?`,
         this.plan.memorized_count, this.plan.pending_repeat, this.plan.cycle,
         this.plan.city_changed_at, this.plan.pledge_for, this.nextDue(), this.plan.focus, this.plan.focus_started,
-        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, this.plan.undo, this.plan.strong_rabt, id));
+        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, this.plan.undo, this.plan.strong_rabt, this.plan.review_days, id));
     }
     const row = this.changedDay;
     if (row) {
