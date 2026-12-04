@@ -8,6 +8,7 @@ import * as admin from './admin';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
 import { HttpError, json, sha256, type Deps, type Env } from './env';
+import { pageHistory, stats } from './stats';
 import { isRetryable, parseDay, toExcuse, UserState, type DayRecord, type ExcuseRecord } from './state';
 
 const CITY_INTERVAL = 7 * 86_400_000;
@@ -29,6 +30,8 @@ interface Endpoint extends Route {
 export const ENDPOINTS: Endpoint[] = [
   { method: 'GET', path: '/api/me', states: EVERYONE },
   { method: 'GET', path: '/api/log', states: READERS, query: ['before'], handle: log },
+  { method: 'GET', path: '/api/stats', states: READERS, handle: stats },
+  { method: 'GET', path: '/api/page', states: READERS, query: ['n'], handle: pageHistory },
   {
     // The only name kept is the one the user writes; Google's is never asked for.
     method: 'POST', path: '/api/name', states: READERS, fields: ['name'], keyed: true,

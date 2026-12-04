@@ -285,3 +285,22 @@ button.step-open:active { transform: scale(.985); }
 body, .card, .inset, .step-body, .step-n, .disc, .topbar, .tabs { transition: background-color .3s, border-color .3s, color .3s; }
 .big { transition: color .2s; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+
+/* Stats: week table and the mushaf map */
+.week { width: 100%; border-collapse: collapse; text-align: center; }
+.week th, .week td { padding: .3rem; border-bottom: 1px solid var(--line); }
+.week tbody th { text-align: start; font-weight: normal; }
+.legend { display: flex; flex-wrap: wrap; gap: .3rem .8rem; list-style: none; padding: 0; margin: 0 0 .6rem; font-size: .8rem; }
+.legend li { display: flex; align-items: center; gap: .3rem; }
+.mushaf { display: grid; gap: 3px; }
+.juz { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.juz-n { min-width: 1.6rem; font-size: .7rem; color: var(--gold); }
+.sq { width: 10px; height: 10px; padding: 0; border: 1px solid var(--line); border-radius: 2px; background: var(--inset); cursor: pointer; display: inline-block; }
+.sq:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.m-memorized { background: var(--box); border-color: var(--box); }
+.m-strong { background: var(--excused); border-color: var(--excused); }
+.m-hifz { background: var(--gold); border-color: var(--gold); }
+.m-repeat { background: var(--caught); border-color: var(--caught); }
+.m-rabt { background: var(--done); border-color: var(--done); }
+.m-review { background: var(--confirm); border-color: var(--confirm); }
+.history { max-height: 14rem; overflow: auto; font-size: .85rem; }

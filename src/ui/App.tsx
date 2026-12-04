@@ -9,6 +9,7 @@ import { DayDetail, Log, useLog } from './screens/Log';
 import { Excuses } from './screens/Excuses';
 import { Amount, Settings } from './screens/Settings';
 import { NameScreen } from './screens/Name';
+import { Stats } from './screens/Stats';
 import { Setup } from './screens/Setup';
 import { Today } from './screens/Today';
 
@@ -92,6 +93,7 @@ export function App() {
       case 'admin': return <Admin me={me!} />;
       case 'amount': return <Amount me={me!} />;
       case 'excuses': return <Excuses me={me!} />;
+      case 'stats': return <Stats me={me!} />;
       case 'settings': return <Settings me={me!} />;
       case 'revoked': return <Revoked me={me!} />;
       default: return <Suspended me={me!} />;

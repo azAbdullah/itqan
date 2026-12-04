@@ -21,7 +21,7 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/admin/cancel', { userId: 'x', day: D, reason: 'r' }], ['POST', '/api/admin/publish', { kind: 'hijri', value: 0, reason: 'r' }],
   ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
 ];
-const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export', '/api/excuses'];
+const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export', '/api/excuses', '/api/stats', '/api/page?n=1'];
 const TABLES = ['users', 'plan_state', 'configs', 'days', 'memorized', 'events', 'idempotency', 'excuses'];
 
 async function ready() {
@@ -36,7 +36,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe('the lists above cover every route', () => {
   it('tests every endpoint', () => {
-    expect([...WRITES.map(([m, p]) => `${m} ${p}`), ...READS.map((p) => `GET ${p}`), 'GET /api/admin/overview'].sort())
+    expect([...WRITES.map(([m, p]) => `${m} ${p}`), ...READS.map((p) => `GET ${p.split('?')[0]}`), 'GET /api/admin/overview'].sort())
       .toEqual(ENDPOINTS.map((e) => `${e.method} ${e.path}`).sort());
   });
 });
@@ -107,7 +107,7 @@ describe('one user cannot reach another', () => {
     expect(JSON.stringify((await b.post('/api/excuse', { day: D, reason: 'سفر' }, { key })).body)).not.toContain('alpha');
     for (const p of READS) {
       expect(JSON.stringify((await b.get(p)).body)).not.toMatch(new RegExp(`alpha|${a.id}`));
-      expect((await b.get(`${p}?userId=${a.id}`)).status).toBe(400);
+      expect((await b.get(`${p}${p.includes('?') ? '&' : '?'}userId=${a.id}`)).status).toBe(400);
       expect((await b.call('GET', p, undefined, { headers: { 'X-User-Id': a.id } })).status).toBe(200);
     }
     // A's CSRF token does not work with B's session.

@@ -117,6 +117,22 @@ export interface Me {
 }
 
 export type LogVerdict = 'done' | 'caught_up' | 'excused' | 'missed' | 'suspended';
+export interface WeekStats { done: number; caught_up: number; excused: number; missed: number; pages: number }
+/** GET /api/stats: the last 7 closed days against the 7 before, streaks, and every half page's state. */
+export interface Stats {
+  week: WeekStats; prevWeek: WeekStats;
+  streak: { current: number; longest: number };
+  /** 1208 characters, one per half page: 0 not memorized, 1 memorized, 2 an old strong page. */
+  units: string;
+  /** Of the last 30 closed days, how many recorded new pages. */
+  days30: number; hifzDays30: number;
+}
+/** GET /api/page?n=: one page's history over the last 400 days. */
+export interface PageHistory {
+  page: number; memorized: boolean; on: Day | null; strong: boolean;
+  days: { day: Day; verdict: string | null; wird: 'repeat' | 'rabt' | 'review' }[];
+}
+
 export interface LogDay {
   day: Day; verdict: LogVerdict; cancelledMiss: boolean; isRepeat: boolean;
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
@@ -140,6 +156,8 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/excuse   {day, reason}     -> Me (marks hifz excused; does not close the day)
  * POST   /api/finish   {day, hifz, target} -> Me (records every wird left and closes the day in one call;
  *        hifz is false only on an excused day, target is 30 or 40 with hifz and null without)
+ * GET    /api/stats                      -> Stats (week, streaks, every half page's state)
+ * GET    /api/page?n=                    -> PageHistory (one page over the last 400 days)
  * POST   /api/strong-rabt {days}          -> Me (10, 15, 20 or 30 days in rabt for old strong pages, earlier ones too)
  * POST   /api/name     {name}            -> Me (1-50 characters; the only name kept, Google's is never taken)
  * POST   /api/undo     {day}             -> Me (before fajr: the day is open again, as if complete was never pressed)

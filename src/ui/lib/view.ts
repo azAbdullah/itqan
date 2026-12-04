@@ -15,6 +15,36 @@ export const KIND_NAME: Record<HifzKind, string> = { new: 'حفظ جديد', wea
 export const kindsText = (kinds: readonly HifzKind[]): string =>
   new Set(kinds).size <= 1 ? KIND_NAME[kinds[0] ?? 'new'] : kinds.map((k, i) => `${i + 1}: ${KIND_NAME[k]}`).join('، ');
 
+/** A page on the mushaf map: today's wird first, then what is memorized. */
+export type MapState = 'none' | 'hifz' | 'repeat' | 'rabt' | 'review' | 'memorized' | 'strong';
+export const MAP_NAME: Record<MapState, string> = {
+  hifz: 'حفظ اليوم', repeat: 'تكرار الأمس', rabt: 'ربط', review: 'مراجعة اليوم', memorized: 'محفوظ', strong: 'قديم قوي', none: 'غير محفوظ',
+};
+/** One state per page, from the server's half pages (0, 1, 2) and today's lists. */
+export function mapStates(units: string, today: Pick<Today, 'hifz' | 'repeat' | 'rabt' | 'review'> | null): MapState[] {
+  const pageOf = (u: number) => Math.ceil(u / 2);
+  const mark = new Map<number, MapState>();
+  if (today) {
+    for (const i of today.review) if (!mark.has(pageOf(i.unit))) mark.set(pageOf(i.unit), 'review');
+    for (const u of today.rabt) mark.set(pageOf(u), 'rabt');
+    for (const u of today.repeat) mark.set(pageOf(u), 'repeat');
+    for (const u of today.hifz) mark.set(pageOf(u), 'hifz');
+  }
+  return Array.from({ length: units.length / 2 }, (_, i) => {
+    const a = units[i * 2], b = units[i * 2 + 1];
+    return mark.get(i + 1) ?? (a === '2' || b === '2' ? 'strong' : a !== '0' || b !== '0' ? 'memorized' : 'none');
+  });
+}
+/**
+ * Days to the end at today's amount, slowed by the share of the last 30 closed days that recorded
+ * new pages (excused and missed days add none). Null when nothing was memorized lately.
+ */
+export function forecastDays(leftUnits: number, dailyUnits: number, hifzDays30: number, days30: number): number | null {
+  if (leftUnits <= 0) return 0;
+  const pace = days30 > 0 ? hifzDays30 / days30 : 1;
+  return pace > 0 ? Math.ceil(leftUnits / dailyUnits / pace) : null;
+}
+
 /** Grows with every miss: 0 is calm, 4 (no chance left) is red. */
 export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
   (4 - Math.min(4, Math.max(0, chancesLeft))) as 0 | 1 | 2 | 3 | 4;
@@ -22,12 +52,12 @@ export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
 export type Tab = 'today' | 'log' | 'amount' | 'more';
 export type Phase = 'loading' | 'signin' | 'error' | 'ready';
 export type Screen =
-  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' }
+  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' | 'stats' }
   | { name: 'day'; day: string };
 
 export const tabOf = (s: Screen): Tab | null =>
   s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' || s.name === 'admin' ? 'more' : s.name === 'amount' ? 'amount'
-    : s.name === 'today' || s.name === 'excuses' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
+    : s.name === 'today' || s.name === 'excuses' || s.name === 'stats' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
 
 export function screenFor(phase: Phase, me: Me | null, hash: string): Screen {
   if (phase !== 'ready') return { name: phase };
@@ -44,6 +74,7 @@ export function screenFor(phase: Phase, me: Me | null, hash: string): Screen {
   if (hash === '#/settings') return { name: 'settings' };
   if (me.state === 'active' && hash === '#/amount') return { name: 'amount' };
   if (me.state === 'active' && hash === '#/excuses') return { name: 'excuses' };
+  if (hash === '#/stats') return { name: 'stats' };
   if (me.state === 'suspended') return { name: 'suspended' };
   if (me.state === 'awaiting_approval') return { name: 'awaiting' };
   return me.today ? { name: 'today' } : { name: 'error' };

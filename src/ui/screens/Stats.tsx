@@ -1,0 +1,102 @@
+import { useEffect, useState } from 'preact/hooks';
+import { JUZ_START, surahsOn } from '../../domain/quran';
+import type { Me, PageHistory, Stats as StatsData, WeekStats } from '../../shared/api';
+import { Button, Dialog, Note, Title, useApp } from '../components';
+import { dayName, hijriDate, num } from '../lib/format';
+import { call } from '../lib/http';
+import { forecastDays, KIND_NAME, mapStates, MAP_NAME, type MapState } from '../lib/view';
+
+const WEEK_ROWS: [keyof WeekStats, string][] = [['done', 'إتمام'], ['caught_up', 'استدراك'], ['excused', 'بعذر'], ['missed', 'تفريط'], ['pages', 'صفحات محفوظة']];
+const WIRD: Record<PageHistory['days'][number]['wird'], string> = { repeat: 'تكرار الأمس', rabt: 'ربط', review: 'مراجعة' };
+
+function Week({ s }: { s: StatsData }) {
+  return (
+    <section class="card" aria-label="آخر ٧ أيام">
+      <h2>آخر ٧ أيام</h2>
+      <table class="week">
+        <thead><tr><th /><th>هذه</th><th>التي قبلها</th></tr></thead>
+        <tbody>{WEEK_ROWS.map(([k, label]) => <tr key={k}><th>{label}</th><td>{num(s.week[k])}</td><td>{num(s.prevWeek[k])}</td></tr>)}</tbody>
+      </table>
+      <p>سلسلتك الحالية بلا تفريط: {num(s.streak.current)}، وأطولها: {num(s.streak.longest)} (بالأيام).</p>
+    </section>
+  );
+}
+
+function Forecast({ me, s }: { me: Me; s: StatsData }) {
+  const left = 1208 - me.memorizedUnits, daily = me.config?.dailyUnits ?? 2;
+  const days = forecastDays(left, daily, s.hifzDays30, s.days30);
+  const { s: app } = useApp();
+  const zone = me.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const at = days === null ? null : Date.now() + app.offset + days * 86_400_000;
+  return (
+    <section class="card" aria-label="توقع الختمة">
+      <h2>توقع الختمة</h2>
+      {left === 0 ? <p>ختمت المصحف، ما شاء الله.</p> : at === null ? <p>لا يمكن التوقع قبل أن تحفظ في الأيام الأخيرة.</p> : <>
+        <p class="lead">تقريبًا {new Intl.DateTimeFormat('ar', { timeZone: zone, month: 'long', year: 'numeric' }).format(at)} ({hijriDate(at, zone, me.hijriShift ?? 0)})</p>
+        <p class="hint">باقٍ {num(left / 2)} صفحة، والمقدار {num(daily / 2)} صفحة، وحفظت في {num(s.hifzDays30)} من آخر {num(s.days30)} يومًا، فالمتوقع نحو {num(days!)} يومًا. تقدير لا وعد.</p>
+      </>}
+    </section>
+  );
+}
+
+function History({ page, onClose }: { page: number; onClose: () => void }) {
+  const { store } = useApp();
+  const [h, setH] = useState<PageHistory | null | 'failed'>(null);
+  useEffect(() => {
+    let live = true;
+    void call(store.deps.fetch, { method: 'GET', path: `/api/page?n=${page}` }).then((r) => { if (live) setH(r.kind === 'ok' ? r.data as PageHistory : 'failed'); });
+    return () => { live = false; };
+  }, [page]);
+  const counts = h && h !== 'failed' ? h.days.reduce((c, d) => ({ ...c, [d.wird]: (c[d.wird] ?? 0) + 1 }), {} as Record<string, number>) : {};
+  return (
+    <Dialog sheet title={`صفحة ${num(page)}`} onClose={onClose}>
+      <p class="hint">{surahsOn(page).join('، ')}</p>
+      {h === null ? <p role="status">جارٍ التحميل…</p> : h === 'failed' ? <Note tone="bad"><p>تعذّرت القراءة من الخادم.</p></Note> : <>
+        <p>{h.memorized ? <>{h.on ? <>حُفظت {dayName(h.on)}{h.strong ? ` (${KIND_NAME.strong})` : ''}.</> : 'محفوظة من قبل البرنامج.'}</> : 'لم تُحفظ بعد.'}</p>
+        {h.days.length > 0 && <p>تكرار الأمس {num(counts.repeat ?? 0)}، وربط {num(counts.rabt ?? 0)} يومًا، ومراجعة {num(counts.review ?? 0)} مرة (آخر ٤٠٠ يوم).</p>}
+        <ul class="history">{h.days.slice(-30).reverse().map((d) => <li key={d.day}>{dayName(d.day)}: {WIRD[d.wird]}{d.verdict === 'missed' ? ' (تفريط)' : ''}</li>)}</ul>
+      </>}
+      <Button onClick={onClose}>إغلاق</Button>
+    </Dialog>
+  );
+}
+
+function MushafMap({ me, s }: { me: Me; s: StatsData }) {
+  const states = mapStates(s.units, me.today);
+  const [open, setOpen] = useState<number | null>(null);
+  const juz = JUZ_START.map((start, i) => [start, (JUZ_START[i + 1] ?? 605) - 1] as const);
+  return (
+    <section class="card" aria-label="خريطة المصحف">
+      <h2>خريطة المصحف</h2>
+      <ul class="legend">{(Object.keys(MAP_NAME) as MapState[]).map((k) => <li key={k}><span class={`sq m-${k}`} />{MAP_NAME[k]}</li>)}</ul>
+      <div class="mushaf">{juz.map(([from, to], i) => (
+        <div class="juz" key={i}><span class="juz-n">{num(i + 1)}</span>
+          {Array.from({ length: to - from + 1 }, (_, j) => from + j).map((p) => (
+            <button type="button" key={p} class={`sq m-${states[p - 1]}`} aria-label={`صفحة ${num(p)}: ${MAP_NAME[states[p - 1]!]}`} onClick={() => setOpen(p)} />
+          ))}
+        </div>
+      ))}</div>
+      {open !== null && <History page={open} onClose={() => setOpen(null)} />}
+    </section>
+  );
+}
+
+export function Stats({ me }: { me: Me }) {
+  const { store } = useApp();
+  const [s, setS] = useState<StatsData | null | 'failed'>(null);
+  useEffect(() => {
+    let live = true;
+    void call(store.deps.fetch, { method: 'GET', path: '/api/stats' }).then((r) => { if (live) setS(r.kind === 'ok' ? r.data as StatsData : 'failed'); });
+    return () => { live = false; };
+  }, [me.memorizedUnits]);
+  return (
+    <>
+      <Title sub={`المحفوظ ${num(me.memorizedUnits / 2)} من ${num(604)} صفحة`}>إحصائياتي</Title>
+      {s === null ? <p class="center" role="status">جارٍ التحميل…</p> : s === 'failed' ? <Note tone="bad"><p>تعذّرت قراءة الإحصاءات من الخادم.</p></Note> : <>
+        <Week s={s} />
+        <Forecast me={me} s={s} />
+        <MushafMap me={me} s={s} />
+      </>}
+    </>
+  );
+}

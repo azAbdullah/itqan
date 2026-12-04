@@ -9,7 +9,7 @@ import { appendDays, filterLog, parseLog } from './log';
 import { checkConfig, countPages, covers, juzRange, mergeRanges, parseCities, removeRange } from './setup';
 import { browserStore, clearAll, loadMe, memoryStore, saveMe } from './storage';
 import { strategy } from './swStrategy';
-import { screenFor, tabOf, todayView } from './view';
+import { forecastDays, mapStates, screenFor, tabOf, todayView } from './view';
 
 const pages = (from: number, to: number) => Array.from({ length: (to - from + 1) * 2 }, (_, i) => from * 2 - 1 + i);
 const today = (over: Partial<Today> = {}): Today => ({
@@ -207,5 +207,21 @@ describe('service worker', () => {
     expect(['/api/me', '/auth/login', '/admin', '/assets/y.js', '/assets/x.js?q=1', 'https://b.test/assets/x.js'].map((p) => how(p))).toEqual(Array(6).fill('bypass'));
     expect(['/api/export', '/auth/login', '/admin/', '/other'].map((p) => how(p, 'GET', 'navigate'))).toEqual(Array(4).fill('bypass'));
     expect([how('/assets/x.js'), how('/assets/x.js', 'POST'), how('/?error=x', 'GET', 'navigate')]).toEqual(['asset', 'bypass', 'shell']);
+  });
+});
+
+describe('stats on the device', () => {
+  it('forecast: pages left at today\'s amount, slowed by the share of days with new pages', () => {
+    expect(forecastDays(1092, 2, 24, 30)).toBe(683); // 546 pages, a page a day, 80%
+    expect(forecastDays(10, 2, 0, 30)).toBeNull();
+    expect(forecastDays(10, 2, 0, 0)).toBe(5); // no closed day yet: the plain pace
+    expect(forecastDays(0, 2, 0, 30)).toBe(0);
+  });
+  it('map: today\'s lists come first, then memorized and strong pages', () => {
+    const units = '1111' + '20' + '00'.repeat(601);
+    const s = mapStates(units, { hifz: [7, 8], repeat: [3, 4], rabt: [], review: [{ unit: 1 }] });
+    expect(s.slice(0, 5)).toEqual(['review', 'repeat', 'strong', 'hifz', 'none']);
+    expect(s).toHaveLength(604);
+    expect(mapStates(units, null).slice(0, 3)).toEqual(['memorized', 'memorized', 'strong']);
   });
 });

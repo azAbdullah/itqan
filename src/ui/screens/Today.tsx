@@ -229,9 +229,7 @@ function Left({ at, offset }: { at: number; offset: number }) {
 
 function Overview({ me, at, label }: { me: Me; at: number | null; label: string }) {
   const { s } = useApp();
-  const [stats, setStats] = useState(false);
   const zone = me.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, now = Date.now() + s.offset;
-  const pages = me.memorizedUnits / 2;
   return (
     <section class="card overview" aria-label="ملخص">
       <div class="inset when">
@@ -245,22 +243,9 @@ function Overview({ me, at, label }: { me: Me; at: number | null; label: string 
       </dl>
       <hr />
       <div class="pair">
-        <button type="button" class="pill" aria-haspopup="dialog" onClick={() => setStats(true)}><Icon name="chart" /> إحصائياتي</button>
+        <a class="pill" href="#/stats"><Icon name="chart" /> إحصائياتي</a>
         <a class="pill" href="#/excuses"><Icon name="info" /> أعذار التوقف</a>
       </div>
-      {stats && (
-        <Dialog sheet title="إحصائياتي" onClose={() => setStats(false)}>
-          <dl class="cells">
-            <div><dt>المحفوظ</dt><dd>{num(pages)} من {num(604)}</dd></div>
-            <div><dt>النسبة</dt><dd>{num(Math.floor(pages / 6.04))}٪</dd></div>
-            <div><dt>تفريط الشهر</dt><dd>{num(me.misses.length)}</dd></div>
-            <div><dt>الفرص الباقية</dt><dd>{num(me.chancesLeft)}</dd></div>
-          </dl>
-          <progress value={pages} max={604} aria-label="المحفوظ من المصحف" />
-          {me.misses.length > 0 && <><strong>أيام التفريط</strong><ul>{me.misses.map((x) => <li key={x}>{dayName(x)}</li>)}</ul></>}
-          <Button onClick={() => setStats(false)}>إغلاق</Button>
-        </Dialog>
-      )}
     </section>
   );
 }
