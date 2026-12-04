@@ -200,6 +200,18 @@ describe('forged input', () => {
     expect(w.sql('SELECT name FROM users')).toEqual([{ name }]);
   });
 
+  it('the first name is free, then two changes in any 30 days', async () => {
+    const w = new World(), u = await w.user('a'), DAY = 86_400_000;
+    expect((await u.post('/api/name', { name: 'أول' })).status).toBe(200); // 4 Dec, not counted
+    w.now += 6 * DAY; expect((await u.post('/api/name', { name: 'ثان' })).status).toBe(200); // 10 Dec
+    w.now += 10 * DAY; expect((await u.post('/api/name', { name: 'ثالث' })).status).toBe(200); // 20 Dec
+    w.now += 5 * DAY; expect((await u.post('/api/name', { name: 'رابع' })).body).toEqual({ error: 'rate_limited' }); // 25 Dec
+    expect((await u.post('/api/name', { name: 'ثالث' })).status).toBe(200); // the same name writes nothing
+    w.now += 15 * DAY; const again = await w.login('a'); // the 30-day session has ended
+    expect((await again.post('/api/name', { name: 'رابع' })).status).toBe(200); // 9 Jan: 10 Dec has left the window
+    expect(w.sql('SELECT name FROM users')).toEqual([{ name: 'رابع' }]);
+  });
+
   it('a name is 1 to 50 characters of text', async () => {
     const w = new World(), u = await w.user('a');
     for (const name of ['', '   ', 5, null, 'x'.repeat(51), 'a\u0000b']) expect((await u.post('/api/name', { name })).body).toEqual({ error: 'bad_request' });

@@ -32,7 +32,7 @@ export const ENDPOINTS: Endpoint[] = [
   {
     // The only name kept is the one the user writes; Google's is never asked for.
     method: 'POST', path: '/api/name', states: READERS, fields: ['name'], keyed: true,
-    action: (s, b, _now, user) => s.rename(user, parseReason(b.name, NAME_MAX)),
+    action: (s, b, now, user) => s.rename(user, parseReason(b.name, NAME_MAX), now),
   },
   { method: 'GET', path: '/api/export', states: EVERYONE, limit: 'export', handle: exportAll },
   {

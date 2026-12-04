@@ -96,10 +96,13 @@ export function isRetryable(e: unknown): boolean {
  * One user's state in memory. settle() and the action methods change it; commit() writes all
  * the changes in one batch guarded by the version that was read.
  */
+export const NAME_CHANGES = 2, NAME_WINDOW_MS = 30 * 86_400_000;
+
 export class UserState {
   private dirty = false;
   /** The name the user wrote, saved with the next commit; Google's name is never taken. */
   private newName: string | null = null;
+  private nameChanges: number[] = [];
   private stepsLeft = MAX_STEPS;
   private newDays: DayRow[] = [];
   private changedDay: DayRow | null = null;
@@ -737,8 +740,16 @@ export class UserState {
   get changed(): boolean { return this.dirty || this.newName !== null; }
 
   /** Writes nothing when the name is the same. */
-  rename(user: User, name: string): void {
-    if (name !== user.name) this.newName = name;
+  rename(user: User, name: string, now: number): void {
+    if (name === user.name) return;
+    // The first name written is free; then two changes in any 30 days.
+    const recent = user.nameChanges.filter((t) => t > now - NAME_WINDOW_MS);
+    if (user.name !== '') {
+      if (recent.length >= NAME_CHANGES) throw new HttpError('rate_limited');
+      recent.push(now);
+    }
+    this.newName = name;
+    this.nameChanges = recent;
   }
 
   /** When the cron next has work: the open day's dhuhr, or the moment the next day begins. */
@@ -815,7 +826,7 @@ export class UserState {
           ON CONFLICT (user_id, effective_day) DO UPDATE SET config = excluded.config, created_at = excluded.created_at`,
         id, this.newConfig.effective, JSON.stringify(this.newConfig.config), this.newConfig.at));
     }
-    if (this.newName !== null) batch.push(q('UPDATE users SET name = ? WHERE id = ?', this.newName, id));
+    if (this.newName !== null) batch.push(q('UPDATE users SET name = ?, name_changes = ? WHERE id = ?', this.newName, JSON.stringify(this.nameChanges), id));
     if (remember) {
       batch.push(q(`INSERT INTO idempotency (user_id, key, request_hash, status, response, created_at)
           VALUES (?, ?, ?, ?, ?, ?)`,

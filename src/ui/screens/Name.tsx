@@ -15,7 +15,7 @@ export function NameForm({ initial, onSaved }: { initial: string; onSaved?: () =
       e.preventDefault();
       if (ok && await store.write({ type: 'name', name: value })) onSaved?.();
     }}>
-      <Field label="اسمك" hint="يظهر لك ولمدير البرنامج فقط.">{(p) => <input {...p} type="text" autoComplete="name" maxLength={NAME_MAX} value={name} onInput={(e) => setName(e.currentTarget.value)} />}</Field>
+      <Field label="اسمك" hint="يظهر لك ولمدير البرنامج فقط. بعد كتابته أول مرة تقدر تغيّره مرتين في كل 30 يومًا.">{(p) => <input {...p} type="text" autoComplete="name" maxLength={NAME_MAX} value={name} onInput={(e) => setName(e.currentTarget.value)} />}</Field>
       <Button kind="main" type="submit" disabled={!store.canWrite || !ok}>حفظ الاسم</Button>
     </form>
   );

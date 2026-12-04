@@ -7,7 +7,7 @@ export const SESSION_COOKIE = '__Host-session';
 const MAX_BODY = 16 * 1024;
 
 export interface User {
-  id: string; sub: string; email: string; name: string; inviteEmail: string | null;
+  id: string; sub: string; email: string; name: string; nameChanges: number[]; inviteEmail: string | null;
   isAdmin: boolean; revoked: boolean;
 }
 export interface Session { user: User; csrf: string; tokenHash: string }
@@ -33,7 +33,7 @@ export interface Authorized { session: Session; body: Record<string, unknown>; k
 export const csrfOf = (token: string): Promise<string> => sha256(`csrf:${token}`);
 
 interface SessionRow {
-  user_id: string; sub: string; email: string; name: string; invite_email: string | null;
+  user_id: string; sub: string; email: string; name: string; name_changes: string; invite_email: string | null;
   invite: string | null; revoked_at: number | null;
 }
 
@@ -42,7 +42,7 @@ export async function readSession(request: Request, env: Env, now: number): Prom
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const tokenHash = await sha256(token);
   const row = await env.DB.prepare(
-    `SELECT u.id AS user_id, u.sub, u.email, u.name, u.invite_email, i.email AS invite, i.revoked_at
+    `SELECT u.id AS user_id, u.sub, u.email, u.name, u.name_changes, u.invite_email, i.email AS invite, i.revoked_at
      FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN invites i ON i.email = u.invite_email
      WHERE s.token_hash = ? AND s.expires_at > ?`).bind(tokenHash, now).first<SessionRow>();
   if (!row) return null;
@@ -52,7 +52,7 @@ export async function readSession(request: Request, env: Env, now: number): Prom
   return {
     tokenHash, csrf: await csrfOf(token),
     user: {
-      id: row.user_id, sub: row.sub, email: row.email, name: row.name, inviteEmail: row.invite_email,
+      id: row.user_id, sub: row.sub, email: row.email, name: row.name, nameChanges: JSON.parse(row.name_changes) as number[], inviteEmail: row.invite_email,
       isAdmin, revoked: !isAdmin && (row.invite === null || row.revoked_at !== null),
     },
   };
