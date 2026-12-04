@@ -348,3 +348,22 @@ describe('lateExcuse', () => {
     expect(lateExcuse('caught_up', 100, 50)).toBe(false);
   });
 });
+
+describe('old strong pages', () => {
+  const base = (): Plan => {
+    let plan = emptyPlan();
+    for (let p = 1; p <= 20; p++) plan = memorize(plan, page(p), '2026-11-20');
+    return { ...plan, pendingRepeat: new Set() };
+  };
+  const strong = new Set(Array.from({ length: 10 }, (_, i) => page(i + 1)).flat());
+  it('stay in rabt for 30 days by default, like every page', () => {
+    const plain = freshAssignment(base(), '2026-12-02').assignment;
+    expect(freshAssignment({ ...base(), strong, strongRabt: 30 }, '2026-12-02').assignment).toEqual(plain);
+    expect(pages(plain.rabt)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+  });
+  it('leave rabt for review with the next cycle once older than a lowered period', () => {
+    const { assignment: x } = freshAssignment({ ...base(), strong, strongRabt: 10 }, '2026-12-02');
+    expect(pages(x.rabt)).toEqual(Array.from({ length: 10 }, (_, i) => i + 11));
+    expect(pages(x.review.map((i) => i.unit)).every((p) => p <= 10)).toBe(true);
+  });
+});

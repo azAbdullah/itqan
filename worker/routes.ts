@@ -3,7 +3,7 @@ import type { Day } from '../src/domain/dates';
 import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
 import { lateExcuse, WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
-import { DAILY_UNITS, type AccountState, type Config, type DailyUnits, type ExcuseKind, type HifzTarget, type LegacyRow, type LogDay, type LogVerdict, type PriorRange } from '../src/shared/api';
+import { DAILY_UNITS, STRONG_RABT, type AccountState, type HifzKind, type StrongRabt, type Config, type DailyUnits, type ExcuseKind, type HifzTarget, type LegacyRow, type LogDay, type LogVerdict, type PriorRange } from '../src/shared/api';
 import * as admin from './admin';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
@@ -76,6 +76,13 @@ export const ENDPOINTS: Endpoint[] = [
     action: (s, b, now) => s.undo(parseDayField(b.day), now),
   },
   { method: 'GET', path: '/api/excuses', states: READERS, handle: excuses },
+  {
+    method: 'POST', path: '/api/strong-rabt', states: ['active'], fields: ['days'], keyed: true,
+    action: (s, b, now) => {
+      if (!(STRONG_RABT as readonly unknown[]).includes(b.days)) throw new HttpError('bad_request');
+      return s.setStrongRabt(b.days as StrongRabt, now);
+    },
+  },
   {
     method: 'POST', path: '/api/excuses', states: ['active'], fields: ['from', 'to', 'kind', 'details'], keyed: true,
     action: (s, b, now) => s.excuseRange(parseDayField(b.from), parseDayField(b.to),
@@ -208,7 +215,12 @@ function parseRange(value: unknown): PriorRange {
   return { fromPage, toPage: integer(range.toPage, fromPage, PAGES) };
 }
 
-function parseTarget(value: unknown): HifzTarget | null {
+/** 30 or 40 for the whole day from an older app, or the kind of each page in order. */
+function parseTarget(value: unknown): HifzTarget | HifzKind[] | null {
+  if (Array.isArray(value)) {
+    if (value.length < 1 || value.length > 12 || !value.every((k) => k === 'new' || k === 'weak' || k === 'strong')) throw new HttpError('bad_request');
+    return value as HifzKind[];
+  }
   if (value !== null && value !== 30 && value !== 40) throw new HttpError('bad_request');
   return value;
 }
@@ -293,7 +305,7 @@ async function log(env: Env, { session }: Authorized, url: URL): Promise<Respons
     return {
       day: d.day, verdict: d.verdict as LogVerdict, cancelledMiss: d.verdict === 'missed' && gone.has(d.day),
       isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, excuseAt: d.excuseAt, excuseReason: d.excuseReason, completedAt: d.completedAt,
-      hifzTarget: d.hifzTarget, lateExcuse: lateExcuse(d.verdict, d.completedAt, d.bounds?.fajr),
+      hifzTarget: d.hifzTarget, hifzKinds: d.hifzKinds, lateExcuse: lateExcuse(d.verdict, d.completedAt, d.bounds?.fajr),
     };
   });
   return json({ days: page, next: days!.results.length > LOG_PAGE ? page[page.length - 1]!.day : null });
@@ -312,7 +324,7 @@ async function exportAll(env: Env, { session }: Authorized, _url: URL, now: numb
     ['days', list('SELECT *, day AS cursor FROM days WHERE user_id = ?1 AND day > ?2 ORDER BY day LIMIT ?3',
       `'day', day, 'start', start_at, 'fajr', fajr_at, 'dhuhr', dhuhr_at, 'isRepeat', is_repeat, 'assignment', json(assignment),
        'doneAt', json(done_at), 'excuseAt', excuse_at, 'excuseReason', excuse_reason, 'completedAt', completed_at, 'verdict', verdict, 'closedAt', closed_at,
-       'hifzTarget', hifz_target`)],
+       'hifzTarget', hifz_target, 'hifzKinds', json(hifz_kinds)`)],
     ['excuses', list('SELECT *, id AS cursor FROM excuses WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3',
       `'id', id, 'from', from_day, 'to', to_day, 'last', last_day, 'kind', kind, 'details', details, 'createdAt', created_at, 'endedAt', ended_at`)],
     ['events', list('SELECT *, id AS cursor FROM events WHERE user_id = ?1 AND id > CAST(?2 AS INTEGER) ORDER BY id LIMIT ?3 * 5',

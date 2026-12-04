@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addCount, carryHifz, keepHifzPages, loadDraft, OLD_PAGE, repeated, sessionKey, sessionNeeds, stepKey, targetOf, toggleCheck, TWO_SESSIONS, wirdKey } from './drafts';
+import { addCount, carryHifz, keepHifzPages, kindKey, kindsOf, loadDraft, OLD_PAGE, repeated, sessionKey, sessionNeeds, stepKey, targetOf, toggleCheck, TWO_SESSIONS, wirdKey } from './drafts';
 import { cityTime, hijriDate } from './format';
 import { memoryStore, clearAll } from './storage';
 import { chosenTheme } from './theme';
@@ -76,5 +76,18 @@ describe('a same-day change of the amount', () => {
     expect(d.checks[wirdKey('hifz')]).toBeUndefined();
     expect(d.checks[stepKey('listen')]).toBe(true);
     expect(loadDraft(s, 'a', day)).toEqual(d);
+  });
+});
+
+describe('a kind for each page', () => {
+  it('is new unless chosen; strong needs 20 in one session even when two are chosen', () => {
+    const s = memoryStore(), day = '2026-01-01', hifz = [9, 10, 11, 12];
+    toggleCheck(s, 'a', day, TWO_SESSIONS, hifz);
+    toggleCheck(s, 'a', day, kindKey(6, 'strong'), hifz);
+    expect(kindsOf(loadDraft(s, 'a', day), hifz)).toEqual(['new', 'strong']);
+    for (let i = 0; i < 20; i++) addCount(s, 'a', day, sessionKey('6', 1), 1, hifz);
+    expect(repeated(loadDraft(s, 'a', day), '6')).toBe(true);
+    for (let i = 0; i < 20; i++) addCount(s, 'a', day, sessionKey('5', 1), 1, hifz);
+    expect(repeated(loadDraft(s, 'a', day), '5')).toBe(false); // new: 40, two sessions of at least 15
   });
 });

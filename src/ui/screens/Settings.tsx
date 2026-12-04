@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
-import type { Me } from '../../shared/api';
-import { Button, Note, Title, useApp } from '../components';
+import { STRONG_RABT, type Me, type StrongRabt } from '../../shared/api';
+import { Button, Choices, Note, Title, useApp } from '../components';
+import { num } from '../lib/format';
 import { checkConfig } from '../lib/setup';
 import { userId } from '../lib/storage';
 import { FocusCard } from './FocusCard';
@@ -75,6 +76,20 @@ function SignOut() {
   );
 }
 
+/** How long old strong pages stay in rabt; 30 like every page unless the load is too heavy. */
+export function StrongRabtCard({ me }: { me: Me }) {
+  const { store, s } = useApp();
+  const [days, setDays] = useState<StrongRabt>(me.strongRabt);
+  return (
+    <section class="card" id="strong-rabt" aria-label="مدة ربط الحفظ القديم القوي">
+      <Choices legend="مدة ربط الحفظ القديم القوي" value={days} onChange={setDays}
+        options={STRONG_RABT.map((n) => ({ value: n, label: n === 10 ? `${num(n)} أيام` : `${num(n)} يومًا`, hint: n === 30 ? 'مثل باقي الصفحات (موصى به)' : undefined }))} />
+      <p class="hint">تسري على كل صفحات «القديم القوي»، ما حُفظ منها وما سيُحفظ. الصفحة التي تجاوزت المدة تنتقل إلى المراجعة مع بداية الدورة التالية. خففها إذا ثقل الربط.</p>
+      <Button kind="main" busy={s.busy === 'strongRabt'} disabled={!store.canWrite || days === me.strongRabt} onClick={() => void store.write({ type: 'strongRabt', days })}>حفظ</Button>
+    </section>
+  );
+}
+
 /** The daily amount on a screen of its own; the rest of the settings is kept as it is. */
 export function Amount({ me }: { me: Me }) {
   const { store, s } = useApp();
@@ -88,6 +103,7 @@ export function Amount({ me }: { me: Me }) {
         <p class="hint">يتغير ورد حفظ اليوم فورًا إن لم تضغط «إتمام» ولم يكن على اليوم عذر، وإلا فمن يوم البرنامج التالي. ثلاث مرات في اليوم على الأكثر.</p>
         <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite || !changed} onClick={() => void store.write({ type: 'config', config: toConfig(value) })}>تعديل</Button>
       </section>
+      <StrongRabtCard me={me} />
     </>
   );
 }

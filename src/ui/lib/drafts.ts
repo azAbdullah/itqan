@@ -1,6 +1,6 @@
 import type { Day } from '../../domain/dates';
 import type { WirdKind } from '../../domain/verdict';
-import type { HifzTarget, Today } from '../../shared/api';
+import type { HifzKind, HifzTarget, Today } from '../../shared/api';
 import { DRAFT_PREFIX, keysWith, type KV } from './storage';
 
 /** Personal marks on this device. They are never sent and never count as recorded. */
@@ -30,9 +30,21 @@ export const sessionKey = (page: string, session: 1 | 2): string => markKey('hif
 export function sessionNeeds(target: number, two: boolean, first: number): { first: number; second: number } {
   return two ? { first: MIN_SESSION, second: Math.max(MIN_SESSION, target - first) } : { first: target, second: 0 };
 }
+/** Each page has its kind: new 40, old weak 30, old strong 20 in one session. New unless chosen. */
+export const KIND_TARGET: Record<HifzKind, number> = { new: 40, weak: 30, strong: 20 };
+export const kindKey = (page: number, kind: 'weak' | 'strong'): string => `hifz:kind:${page}:${kind}`;
+export const kindOf = (d: Draft, page: number): HifzKind =>
+  d.checks[kindKey(page, 'strong')] ? 'strong' : d.checks[kindKey(page, 'weak')] ? 'weak' : 'new';
+/** A strong page is one session; the others may take two. */
+export const twoSessions = (d: Draft, page: number): boolean => kindOf(d, page) !== 'strong' && !!d.checks[TWO_SESSIONS];
+/** The page number of a page key ("5" or "5:1"). */
+export const pageOfKey = (key: string): number => Number.parseInt(key, 10);
+/** The kinds sent with «إتمام»: one per page of the day's hifz, in order. */
+export const kindsOf = (d: Draft, hifz: readonly number[]): HifzKind[] =>
+  [...new Set(hifz.map((u) => Math.ceil(u / 2)))].sort((a, b) => a - b).map((p) => kindOf(d, p));
 export function repeated(d: Draft, page: string): boolean {
-  const a = d.counts[sessionKey(page, 1)] ?? 0, b = d.counts[sessionKey(page, 2)] ?? 0;
-  const need = sessionNeeds(targetOf(d), !!d.checks[TWO_SESSIONS], a);
+  const n = pageOfKey(page), a = d.counts[sessionKey(page, 1)] ?? 0, b = d.counts[sessionKey(page, 2)] ?? 0;
+  const need = sessionNeeds(KIND_TARGET[kindOf(d, n)], twoSessions(d, n), a);
   return a >= need.first && b >= need.second;
 }
 

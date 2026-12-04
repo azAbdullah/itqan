@@ -6,7 +6,7 @@ import { amount, asItems, dateTime, dayName, formatRanges, groupPages, num, page
 import { call } from '../lib/http';
 import { appendDays, filterLog, parseLog } from '../lib/log';
 import { validPage } from '../lib/setup';
-import { VERDICT_NAME, WIRD_NAME, WIRD_ORDER } from '../lib/view';
+import { kindsText, VERDICT_NAME, WIRD_NAME, WIRD_ORDER } from '../lib/view';
 
 /** Lives in memory only, above both log screens, so opening a day keeps the list. */
 export interface LogState {
@@ -94,7 +94,7 @@ function DayCard({ d }: { d: LogDay }) {
       <a class={`card day l-${d.verdict}`} href={`#/log/${d.day}`}>
         <div class="day-head"><span class="day-name">{dayName(d.day)}</span><Verdict verdict={d.verdict} cancelled={d.cancelledMiss} late={d.lateExcuse} /></div>
         <Cells hifz={text(d.hifz)} repeat={text(d.repeat)} rabt={text(d.rabt)} review={d.review.length ? formatRanges(d.review).text : null} />
-        <span class="hint">{[d.completedAt !== null && `الإتمام ${time(d.completedAt)}`, d.excuseAt !== null && (d.excuseReason ? `العذر: ${d.excuseReason}` : 'عذر عن الحفظ'), d.hifzTarget === 30 && 'حفظ قديم ضعيف (٣٠)', d.isRepeat && 'إعادة', 'اضغط للتفاصيل'].filter(Boolean).join('، ')}</span>
+        <span class="hint">{[d.completedAt !== null && `الإتمام ${time(d.completedAt)}`, d.excuseAt !== null && (d.excuseReason ? `العذر: ${d.excuseReason}` : 'عذر عن الحفظ'), d.hifzTarget === 30 && 'حفظ قديم ضعيف (٣٠)', d.hifzKinds && d.hifzKinds.some((k) => k !== 'new') && kindsText(d.hifzKinds), d.isRepeat && 'إعادة', 'اضغط للتفاصيل'].filter(Boolean).join('، ')}</span>
       </a>
     </li>
   );

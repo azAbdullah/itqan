@@ -23,6 +23,9 @@ export interface Plan {
   /** The chosen surah or juz; null means page order. */
   focus: Focus | null;
   dailyUnits: number;
+  /** Old strong pages and their rabt period; every other page has RABT_DAYS. */
+  strong?: ReadonlySet<Unit>;
+  strongRabt?: number;
   /** Actual memorization day; null means memorized before using the app. */
   memorized: Map<Unit, Day | null>;
   /** Memorized units whose repeat wird has not been assigned yet. */
@@ -99,7 +102,8 @@ export function freshAssignment(plan: Plan, day: Day): { assignment: Assignment;
   for (const [u, on] of plan.memorized) {
     if (repeating.has(u) || waiting.has(u)) continue;
     if (on !== null && on >= day) continue;
-    (on !== null && on > rabtFrom ? linked : old).push(u);
+    const from = plan.strong?.has(u) ? addDays(day, 1 - (plan.strongRabt ?? RABT_DAYS)) : rabtFrom;
+    (on !== null && on > from ? linked : old).push(u);
   }
 
   const complete = plan.memorized.size === UNITS;

@@ -77,6 +77,27 @@ describe('finish: one call records everything', () => {
   });
 });
 
+describe('a kind for each page', () => {
+  it('records the kind of each page in order; strong pages are marked as such', async () => {
+    const { w, u } = await started();
+    expect((await u.post('/api/config', { ...CONFIG, dailyUnits: 4 })).body.today.hifz).toEqual([1, 2, 3, 4]);
+    for (const target of [['new'], ['new', 'strong', 'weak'], ['new', 'x'], []]) {
+      expect((await u.post('/api/finish', { ...FULL, target })).body).toEqual({ error: 'bad_request' });
+    }
+    expect((await u.post('/api/finish', { ...FULL, target: ['new', 'strong'] })).status).toBe(200);
+    expect(w.sql('SELECT unit, strong FROM memorized WHERE unit <= 4 ORDER BY unit').map((r) => r.strong)).toEqual([0, 0, 1, 1]);
+    expect(row(w)).toMatchObject({ hifz_target: null, hifz_kinds: '["new","strong"]' });
+    expect((await u.get('/api/log')).body.days[0]).toMatchObject({ hifzKinds: ['new', 'strong'], hifzTarget: null });
+  });
+
+  it('the strong rabt period is 30 by default and takes 10, 15, 20 or 30', async () => {
+    const { u } = await started();
+    expect((await u.me()).strongRabt).toBe(30);
+    for (const days of [25, '15', null]) expect((await u.post('/api/strong-rabt', { days })).body).toEqual({ error: 'bad_request' });
+    expect((await u.post('/api/strong-rabt', { days: 15 })).body.strongRabt).toBe(15);
+  });
+});
+
 describe('excuses over a range', () => {
   it('lifts hifz only, on every day of it, and nothing after it', async () => {
     const { w, u } = await started();

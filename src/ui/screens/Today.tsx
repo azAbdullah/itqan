@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { surahsOn } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
 import type { ReviewItem } from '../../domain/wird';
-import type { LogVerdict, Me, Today as TodayData } from '../../shared/api';
+import type { HifzKind, LogVerdict, Me, Today as TodayData } from '../../shared/api';
 import { Button, Choices, Dialog, Icon, Note, Title, useApp, Verdict, type IconName } from '../components';
 import { boundaryDelay, deadline } from '../lib/clock';
-import { addCount, draftKey, HIFZ_STEPS, keepHifzPages, loadDraft, markKey, MIN_SESSION, OLD_PAGE, repeated, sessionKey, sessionNeeds, stepKey, TARGET, targetOf, toggleCheck, TWO_SESSIONS, wirdKey, type Draft } from '../lib/drafts';
+import { addCount, draftKey, HIFZ_STEPS, KIND_TARGET, keepHifzPages, kindKey, kindOf, kindsOf, loadDraft, markKey, MIN_SESSION, repeated, sessionKey, sessionNeeds, stepKey, TARGET, toggleCheck, twoSessions, TWO_SESSIONS, wirdKey, type Draft } from '../lib/drafts';
+import { KIND_NAME, kindsText } from '../lib/view';
 import { amount, asItems, cityDate, cityTime, dateTime, dayName, duration, formatRanges, groupPages, hijriDate, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
 import { missLevel, todayView, WIRD_NAME } from '../lib/view';
@@ -103,10 +104,12 @@ function HifzSheet({ today, d, locked }: { today: TodayData; d: DraftApi; locked
   const open = pages.findIndex((p) => !repeated(d.draft, pageKey(p))), last = open < 0 ? pages.length - 1 : open;
   const [at, setAt] = useState(last), [session, setSession] = useState<1 | 2>(1);
   const page = pages[Math.min(at, last)]!, key = pageKey(page);
-  const target = targetOf(d.draft), two = !!d.draft.checks[TWO_SESSIONS], n1 = d.draft.counts[sessionKey(key, 1)] ?? 0, n2 = d.draft.counts[sessionKey(key, 2)] ?? 0;
+  const num_ = page.page, kind = kindOf(d.draft, num_);
+  const target = KIND_TARGET[kind], two = twoSessions(d.draft, num_), n1 = d.draft.counts[sessionKey(key, 1)] ?? 0, n2 = d.draft.counts[sessionKey(key, 2)] ?? 0;
   const needs = sessionNeeds(target, two, n1), now = two ? session : 1;
   const n = now === 1 ? n1 : n2, need = now === 1 ? needs.first : needs.second;
   const set = (name: string, on: boolean) => { if (!!d.draft.checks[name] !== on) d.toggle(name); };
+  const choose = (k: HifzKind) => { set(kindKey(num_, 'weak'), k === 'weak'); set(kindKey(num_, 'strong'), k === 'strong'); setSession(1); };
   const tap = (by: 1 | -1) => {
     const next = d.count(sessionKey(key, now), by);
     // Reaching the number marks the box, as pressing it would.
@@ -114,13 +117,14 @@ function HifzSheet({ today, d, locked }: { today: TodayData; d: DraftApi; locked
   };
   return (
     <>
-      <fieldset disabled={locked} class="two-choices">
-        <Choices legend="نوع الحفظ" value={target} onChange={(v) => set(OLD_PAGE, v === 30)}
-          options={[{ value: 40 as const, label: 'حفظ جديد', hint: '٤٠ تكرارًا' }, { value: 30 as const, label: 'حفظ قديم ضعيف', hint: '٣٠ تكرارًا' }]} />
-        <Choices legend="الجلسات" value={two ? 2 : 1} onChange={(v) => { set(TWO_SESSIONS, v === 2); setSession(1); }}
-          options={[{ value: 1, label: 'جلسة واحدة' }, { value: 2, label: 'جلستان', hint: `كل جلسة ${num(MIN_SESSION)} على الأقل` }]} />
-      </fieldset>
       {pages.length > 1 && <div class="chips">{pages.map((p, i) => <button type="button" key={pageKey(p)} class="chip" aria-pressed={i === at} disabled={i > last} title={i > last ? 'أكمل الصفحة السابقة أولًا' : undefined} onClick={() => setAt(i)}>صفحة {pageLabel(p)}{repeated(d.draft, pageKey(p)) && <Icon name="check" />}</button>)}</div>}
+      <fieldset disabled={locked} class="two-choices">
+        <Choices legend={`نوع الحفظ لصفحة ${pageLabel(page)}`} value={kind} onChange={choose}
+          options={[{ value: 'new' as const, label: KIND_NAME.new, hint: '٤٠ تكرارًا' }, { value: 'weak' as const, label: KIND_NAME.weak, hint: '٣٠ تكرارًا' },
+            { value: 'strong' as const, label: KIND_NAME.strong, hint: '٢٠ تكرارًا، جلسة واحدة' }]} />
+        {kind !== 'strong' && <Choices legend="الجلسات" value={two ? 2 : 1} onChange={(v) => { set(TWO_SESSIONS, v === 2); setSession(1); }}
+          options={[{ value: 1, label: 'جلسة واحدة' }, { value: 2, label: 'جلستان', hint: `كل جلسة ${num(MIN_SESSION)} على الأقل` }]} />}
+      </fieldset>
       {two && <div class="segments" role="group" aria-label="الجلسة">
         <button type="button" aria-pressed={session === 1} onClick={() => setSession(1)}>الأولى: {num(n1)}</button>
         <button type="button" aria-pressed={session === 2} disabled={n1 < MIN_SESSION} onClick={() => setSession(2)}>الثانية: {num(n2)} من {num(needs.second)}</button>
@@ -166,7 +170,7 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
     if (!items.length) return <Step key={k} n={++n} icon={WIRD_ICON[k]} title={title} sub="لا يوجد اليوم" on={false} empty />;
     const on = doneAt !== undefined || !!d.draft.checks[wirdKey(k)];
     return <Step key={k} n={++n} icon={WIRD_ICON[k]} title={title} on={on} disabled={locked || doneAt !== undefined} box={() => d.toggle(wirdKey(k))} onOpen={() => setOpen(k)}
-      sub={k === 'hifz' ? `${num(targetOf(d.draft))} مرة${d.draft.checks[TWO_SESSIONS] ? ' على جلستين' : ''}` : <><span class="sr">{ranges.spoken}</span><span aria-hidden="true">{k === 'repeat' ? `الوجه ${ranges.text}، ${num(TARGET.repeat!)} مرات` : `من الوجه (${ranges.text})`}</span></>}
+      sub={k === 'hifz' ? kindsText(kindsOf(d.draft, today.hifz)) : <><span class="sr">{ranges.spoken}</span><span aria-hidden="true">{k === 'repeat' ? `الوجه ${ranges.text}، ${num(TARGET.repeat!)} مرات` : `من الوجه (${ranges.text})`}</span></>}
       badge={doneAt !== undefined ? <span class="hint">سُجّل {time(doneAt)}</span> : undefined} />;
   };
   return (
@@ -177,7 +181,7 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
           <>
             <Step n={++n} icon="today" title="رقم الوجه" on={hifzDone} onOpen={() => setOpen('hifz')} sub={pages.map(pageLabel).join('، ')}
               badge={<>
-                <span class="hint">{[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join('، ')}، {targetOf(d.draft) === 30 ? 'حفظ قديم ضعيف' : 'حفظ جديد'}</span>
+                <span class="hint">{[...new Set(pages.flatMap((p) => surahsOn(p.page)))].join('، ')}، {kindsText(kindsOf(d.draft, today.hifz))}</span>
                 {excused && <span class="badge v-excused">معذور اليوم، ويُرحّل</span>}
                 {me.focus?.current && <span class="hint">ملتزم بحفظ {shownName(me.focus.current)}، بقي {leftText(me.focus.leftPages)}</span>}
                 {pages.some((p) => p.part !== 'full') && <span class="hint">قف عند أقرب نهاية آية لوسط الصفحة.</span>}
@@ -343,12 +347,15 @@ function Complete({ today, remaining, stepsLeft, ready, d }: { today: TodayData;
   return (
     <section class={`complete ${ready ? 'ready' : ''}`} aria-label="إتمام اليوم">
       <Button kind="main" busy={busy} disabled={!ready || !store.canWrite}
-        onClick={() => void store.write({ type: 'finish', day: today.day, hifz, target: hifz ? targetOf(d.draft) : null })}><Icon name="check" /> تأكيد إتمام البرنامج</Button>
+        onClick={() => void store.write({ type: 'finish', day: today.day, hifz, target: hifz ? kindsOf(d.draft, today.hifz) : null })}><Icon name="check" /> تأكيد إتمام البرنامج</Button>
       <p class="hint center-text">{ready ? <strong>لم يُسجّل شيء بعد. {today.isGrace ? 'من لم يضغط حتى الظهر حُسب يومه تفريطًا.' : 'الضغط بعد الفجر استدراك، ومن لم يضغط حتى الظهر حُسب يومه تفريطًا.'}</strong>
         : left ? `بقي: ${left}.` : 'الإتمام غير متاح الآن حسب الخادم.'}</p>
     </section>
   );
 }
+
+/** From this many rabt pages a day, lowering the strong pages' period is suggested. */
+const HEAVY_RABT = 80;
 
 export function Today({ me, today }: { me: Me; today: TodayData }) {
   const { s } = useApp();
@@ -378,6 +385,9 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
       {v.kind === 'closed' && <Countdown label="ورد اليوم التالي يظهر بعد الفجر، بقي" at={today.fajr} />}
       {!d.saved && <Note tone="warn"><p>تعذّر حفظ العلامات على هذا الجهاز. قد تضيع عند إغلاق الصفحة.</p></Note>}
       {me.rest && <RestCard me={me} />}
+      {working && today.rabt.length / 2 >= HEAVY_RABT && me.strongRabt > 10 && (
+        <Note tone="warn" icon="info"><p>ربطك اليوم {num(Math.ceil(today.rabt.length / 2))} صفحة. تقدر تخفف مدة ربط «الحفظ القديم القوي» من <a href="#/amount">تغيير المقدار</a>.</p></Note>
+      )}
       {working && today.excuseAt !== null && today.doneAt.hifz === undefined && <ExcuseBar me={me} today={today} />}
       <section class="card plan" aria-label="خطة اليوم">
         <PlanList me={me} today={today} d={d} locked={!working} />

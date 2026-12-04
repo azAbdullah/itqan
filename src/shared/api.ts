@@ -86,6 +86,10 @@ export interface Excuse {
 }
 /** 40 repetitions for a new page, 30 for an old weak one. */
 export type HifzTarget = 30 | 40;
+/** Per page: new (40), old weak (30), old strong (20, one session, its own rabt period). */
+export type HifzKind = 'new' | 'weak' | 'strong';
+export const STRONG_RABT = [10, 15, 20, 30] as const;
+export type StrongRabt = typeof STRONG_RABT[number];
 
 export type AccountState = 'setup' | 'active' | 'suspended' | 'awaiting_approval' | 'revoked';
 
@@ -93,6 +97,8 @@ export interface Me {
   serverNow: number;
   csrf: string;
   name: string; email: string; isAdmin: boolean;
+  /** Days in rabt for old strong pages (default 30, like every other page). */
+  strongRabt: StrongRabt;
   state: AccountState;
   config: Config | null;
   /** Null unless active. */
@@ -116,6 +122,8 @@ export interface LogDay {
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
   doneAt: Partial<Record<WirdKind, number>>; excuseAt: number | null; excuseReason: string | null; completedAt: number | null;
   hifzTarget: HifzTarget | null;
+  /** The kind of each page of the day's hifz, in order; null on older days. */
+  hifzKinds: HifzKind[] | null;
   /** Excused and completed after its fajr (before dhuhr): «بعذر + استدراك». Display only. */
   lateExcuse: boolean;
 }
@@ -132,6 +140,7 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/excuse   {day, reason}     -> Me (marks hifz excused; does not close the day)
  * POST   /api/finish   {day, hifz, target} -> Me (records every wird left and closes the day in one call;
  *        hifz is false only on an excused day, target is 30 or 40 with hifz and null without)
+ * POST   /api/strong-rabt {days}          -> Me (10, 15, 20 or 30 days in rabt for old strong pages, earlier ones too)
  * POST   /api/name     {name}            -> Me (1-50 characters; the only name kept, Google's is never taken)
  * POST   /api/undo     {day}             -> Me (before fajr: the day is open again, as if complete was never pressed)
  * POST   /api/complete {day}             -> Me (the same for a day whose wirds are recorded; kept for older pages)

@@ -1,6 +1,6 @@
 import type { Day } from '../domain/dates';
 import type { WirdKind } from '../domain/verdict';
-import type { Config, ExcuseKind, HifzTarget, LogVerdict, Me, PriorRange } from '../shared/api';
+import type { Config, ExcuseKind, HifzKind, HifzTarget, StrongRabt, LogVerdict, Me, PriorRange } from '../shared/api';
 import { clockOffset } from './lib/clock';
 import { carryHifz, pruneDrafts } from './lib/drafts';
 import { call, message, type Fetch } from './lib/http';
@@ -16,14 +16,15 @@ export type Write =
   | { type: 'done'; day: Day; wird: WirdKind }
   | { type: 'excuse'; day: Day; reason: string }
   | { type: 'complete'; day: Day }
-  | { type: 'finish'; day: Day; hifz: boolean; target: HifzTarget | null }
+  | { type: 'finish'; day: Day; hifz: boolean; target: HifzTarget | HifzKind[] | null }
   | { type: 'excuses'; from: Day; to: Day; kind: ExcuseKind; details: string }
   | { type: 'endExcuse'; id: string }
   | { type: 'undo'; day: Day }
   | { type: 'focus'; focus: Focus | null }
   | { type: 'rest' }
   | { type: 'pledge'; version: number }
-  | { type: 'name'; name: string };
+  | { type: 'name'; name: string }
+  | { type: 'strongRabt'; days: StrongRabt };
 
 export interface Notice { tone: 'ok' | 'bad' | 'warn'; text: string }
 
@@ -66,6 +67,7 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'rest': return post('/api/rest', { extend: true });
     case 'pledge': return post('/api/pledge', { version: w.version });
     case 'name': return post('/api/name', { name: w.name });
+    case 'strongRabt': return post('/api/strong-rabt', { days: w.days });
   }
 }
 
@@ -91,12 +93,14 @@ export function isRecorded(w: Write, me: Me): boolean {
     case 'rest': return me.rest !== null && !me.rest.canExtend;
     case 'pledge': return me.state === 'awaiting_approval' || me.state === 'active';
     case 'name': return me.name === w.name;
+    case 'strongRabt': return me.strongRabt === w.days;
   }
 }
 
 const SAVED: Partial<Record<Write['type'], string>> = {
   setup: 'حُفظت إعداداتك.',
   name: 'حُفظ اسمك.',
+  strongRabt: 'حُفظت مدة ربط الحفظ القديم القوي، وتسري على كل صفحاته من الدورة التالية.',
   config: 'حُفظت الإعدادات على الخادم، وتسري من يوم البرنامج التالي.',
   done: 'سجّل الخادم الورد.',
   excuse: 'سُجّل العذر عن الحفظ. أكمل بقية أورادك ثم اضغط «إتمام».',

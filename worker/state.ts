@@ -4,7 +4,7 @@ import { focusPages, type Focus } from '../src/domain/quran';
 import { LONG_SUSPENSION_DAYS, REST_DAYS, standing, type Standing, type StandingEvent } from '../src/domain/standing';
 import { canComplete, canExcuse, judge, required, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
 import { freshAssignment, memorize, nextHifz, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzTarget, LegacyRow, LogVerdict, Me, RestState, Today } from '../src/shared/api';
+import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzKind, HifzTarget, LegacyRow, LogVerdict, Me, RestState, StrongRabt, Today } from '../src/shared/api';
 import type { User } from './authorize';
 import { cityById } from './cities';
 import { HttpError } from './env';
@@ -24,12 +24,13 @@ export interface DayRow {
   verdict: LogVerdict | null;
   closedAt: number | null;
   hifzTarget: HifzTarget | null;
+  hifzKinds: HifzKind[] | null;
 }
 
 export interface DayRecord {
   day: Day; start_at: number | null; fajr_at: number | null; dhuhr_at: number | null; is_repeat: number;
   assignment: string; done_at: string; excuse_at: number | null; excuse_reason: string | null; completed_at: number | null;
-  verdict: LogVerdict | null; closed_at: number | null; hifz_target: HifzTarget | null;
+  verdict: LogVerdict | null; closed_at: number | null; hifz_target: HifzTarget | null; hifz_kinds: string | null;
 }
 export interface ExcuseRecord {
   id: string; from_day: Day; to_day: Day; last_day: Day; kind: ExcuseKind; details: string; ended_at: number | null;
@@ -38,7 +39,7 @@ interface PlanRecord {
   version: number; memorized_count: number; pending_repeat: string; cycle: string | null;
   city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
   focus: string | null; focus_started: number; focus_left: number; next_focus: string | null; half_page: number | null;
-  rest_until: Day | null; restart_on: Day | null; excuses: string; undo: string | null;
+  rest_until: Day | null; restart_on: Day | null; excuses: string; undo: string | null; strong_rabt: StrongRabt;
 }
 /** The plan as it was before a day was completed. */
 interface Undo {
@@ -84,7 +85,7 @@ export function parseDay(r: DayRecord): DayRow {
     bounds: r.start_at === null || r.fajr_at === null || r.dhuhr_at === null ? null
       : { start: r.start_at, fajr: r.fajr_at, dhuhr: r.dhuhr_at },
     excuseAt: r.excuse_at, excuseReason: r.excuse_reason, completedAt: r.completed_at, verdict: r.verdict, closedAt: r.closed_at,
-    hifzTarget: r.hifz_target,
+    hifzTarget: r.hifz_target, hifzKinds: r.hifz_kinds === null || r.hifz_kinds === undefined ? null : JSON.parse(r.hifz_kinds) as HifzKind[],
   };
 }
 
@@ -107,7 +108,8 @@ export class UserState {
   private newDays: DayRow[] = [];
   private changedDay: DayRow | null = null;
   private newEvents: NewEvent[] = [];
-  private newMemorized: { unit: Unit; on: Day | null }[] = [];
+  private newMemorized: { unit: Unit; on: Day | null; strong?: 1 }[] = [];
+  private strongUnits: Set<Unit> | null = null;
   private newConfig: { effective: Day; config: Config; at: number } | null = null;
   private memorizedMap: Map<Unit, Day | null> | null = null;
   private newImport: { id: string; source: string; fingerprint: string; at: number; rows: LegacyRow[] } | null = null;
@@ -264,6 +266,7 @@ export class UserState {
       this.applyFocus(memorized, day, now);
       const fresh = freshAssignment({
         focus: this.focusNow(), dailyUnits: config.dailyUnits, memorized,
+        strong: this.strongUnits ?? new Set(), strongRabt: this.plan.strong_rabt,
         restUntil: this.plan.rest_until,
         pendingRepeat: this.pending(), cycle: this.plan.cycle === null ? null : JSON.parse(this.plan.cycle) as Cycle,
       } satisfies Plan, day);
@@ -275,7 +278,7 @@ export class UserState {
     const excuse = assignment.hifz.length ? this.excuses.find((e) => e.from <= day && day <= e.last) : undefined;
     return {
       day, bounds, isRepeat, assignment, doneAt: {}, excuseAt: excuse ? bounds.start : null,
-      excuseReason: excuse ? reasonOf(excuse) : null, completedAt: null, verdict: null, closedAt: null, hifzTarget: null,
+      excuseReason: excuse ? reasonOf(excuse) : null, completedAt: null, verdict: null, closedAt: null, hifzTarget: null, hifzKinds: null,
     };
   }
 
@@ -293,7 +296,7 @@ export class UserState {
     const isRepeat = this.leavesWird(last);
     return {
       day, bounds: null, isRepeat, assignment: isRepeat ? await this.waiting(last) : { repeat: [], rabt: [], review: [], hifz: [] },
-      doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, verdict: 'suspended', closedAt: now, hifzTarget: null,
+      doneAt: {}, excuseAt: null, excuseReason: null, completedAt: null, verdict: 'suspended', closedAt: now, hifzTarget: null, hifzKinds: null,
     };
   }
 
@@ -322,10 +325,14 @@ export class UserState {
 
   private async allMemorized(): Promise<Map<Unit, Day | null>> {
     if (!this.memorizedMap) {
-      const { results } = await this.db.prepare('SELECT unit, on_day FROM memorized WHERE user_id = ?')
-        .bind(this.userId).all<{ unit: Unit; on_day: Day | null }>();
+      const { results } = await this.db.prepare('SELECT unit, on_day, strong FROM memorized WHERE user_id = ?')
+        .bind(this.userId).all<{ unit: Unit; on_day: Day | null; strong: number }>();
       this.memorizedMap = new Map(results.map((r) => [r.unit, r.on_day]));
-      for (const m of this.newMemorized) this.memorizedMap.set(m.unit, m.on);
+      this.strongUnits = new Set(results.filter((r) => r.strong === 1).map((r) => r.unit));
+      for (const m of this.newMemorized) {
+        this.memorizedMap.set(m.unit, m.on);
+        if (m.strong) this.strongUnits.add(m.unit);
+      }
     }
     return this.memorizedMap;
   }
@@ -400,6 +407,15 @@ export class UserState {
     if (pending) pending.config = config;
     else this.configs.push({ effective, config });
     this.record(now, 'config', effective, amount ? { config, amount: true, sameDay } : { config });
+  }
+
+  /** How long old strong pages stay in rabt; it reaches every strong page, earlier ones too. */
+  async setStrongRabt(days: StrongRabt, now: number): Promise<void> {
+    if (days === this.plan.strong_rabt) return;
+    await this.limitChanges('config', now);
+    this.plan.strong_rabt = days;
+    this.dirty = true;
+    this.record(now, 'config', this.last?.day ?? this.programDay(now), { strongRabt: days });
   }
 
   /** The daily amount changes at most three times in a program day. */
@@ -518,7 +534,7 @@ export class UserState {
     await this.mark(row, wird, now);
   }
 
-  private async mark(row: DayRow, wird: WirdKind, now: number): Promise<void> {
+  private async mark(row: DayRow, wird: WirdKind, now: number, strongPages: ReadonlySet<number> = new Set()): Promise<void> {
     row.doneAt = { ...row.doneAt, [wird]: now };
     this.touch(row);
     if (wird !== 'hifz') return;
@@ -531,25 +547,32 @@ export class UserState {
     this.plan.pending_repeat = JSON.stringify([...after.pendingRepeat]);
     this.plan.memorized_count += units.length;
     for (const unit of units) {
-      this.newMemorized.push({ unit, on });
+      const strong = strongPages.has(pageOf(unit));
+      this.newMemorized.push(strong ? { unit, on, strong: 1 } : { unit, on });
       this.memorizedMap?.set(unit, on);
+      if (strong) this.strongUnits?.add(unit);
     }
     this.advanceFocus(units, row.day, now);
   }
 
   /** The marks are kept on the device until now: this records all of them and closes the day. */
-  async finish(day: Day, hifz: boolean, target: HifzTarget | null, now: number): Promise<void> {
+  /** target is 30 or 40 for the whole day (an older app), or the kind of each page in order. */
+  async finish(day: Day, hifz: boolean, target: HifzTarget | HifzKind[] | null, now: number): Promise<void> {
     const row = this.openRow(day);
     const left = required(row.assignment).filter((k) => row.doneAt[k] === undefined);
     const withHifz = hifz && left.includes('hifz');
     if (hifz !== withHifz || (target !== null) !== withHifz) throw new HttpError('bad_request');
+    const pages = [...new Set(row.assignment.hifz.map(pageOf))].sort((a, b) => a - b);
+    if (Array.isArray(target) && target.length !== pages.length) throw new HttpError('bad_request');
+    const strongPages = new Set(Array.isArray(target) ? pages.filter((_, i) => target[i] === 'strong') : []);
     const kinds = left.filter((k) => k !== 'hifz' || hifz);
     const doneAt = { ...row.doneAt, ...Object.fromEntries(kinds.map((k) => [k, now])) };
     if (!canComplete(row.assignment, { ...this.progress(row), doneAt }, row.bounds!, now)) throw new HttpError('not_complete');
     const undo = this.snapshot(day);
     const before = this.newMemorized.length;
-    for (const k of kinds) await this.mark(row, k, now);
-    if (withHifz) row.hifzTarget = target;
+    for (const k of kinds) await this.mark(row, k, now, strongPages);
+    if (withHifz && Array.isArray(target)) row.hifzKinds = target;
+    else if (withHifz) row.hifzTarget = target as HifzTarget;
     undo.units = this.newMemorized.slice(before).map((m) => m.unit);
     this.complete(day, now, undo);
   }
@@ -587,6 +610,7 @@ export class UserState {
     row.doneAt = Object.fromEntries(Object.entries(row.doneAt).filter(([, at]) => at !== row.completedAt)) as DayRow['doneAt'];
     row.completedAt = null;
     row.hifzTarget = null;
+    row.hifzKinds = null;
     row.verdict = null;
     row.closedAt = null;
     this.touch(row);
@@ -744,7 +768,7 @@ export class UserState {
     const state = this.state(user, now), s = this.currentStanding(now);
     const stopped = state === 'suspended' || state === 'awaiting_approval';
     return {
-      serverNow: now, csrf, name: this.newName ?? user.name, email: user.email, isAdmin: user.isAdmin, state,
+      serverNow: now, csrf, name: this.newName ?? user.name, strongRabt: this.plan.strong_rabt, email: user.email, isAdmin: user.isAdmin, state,
       config: this.configs[this.configs.length - 1]?.config ?? null,
       today: state === 'active' ? this.today(now) : null,
       misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,
@@ -789,25 +813,27 @@ export class UserState {
     if (this.dirty) {
       batch.push(q(`UPDATE plan_state SET version = version + 1, memorized_count = ?, pending_repeat = ?, cycle = ?,
           city_changed_at = ?, pledge_for = ?, next_due = ?, focus = ?, focus_started = ?, focus_left = ?,
-          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ?, undo = ? WHERE user_id = ?`,
+          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ?, undo = ?, strong_rabt = ? WHERE user_id = ?`,
         this.plan.memorized_count, this.plan.pending_repeat, this.plan.cycle,
         this.plan.city_changed_at, this.plan.pledge_for, this.nextDue(), this.plan.focus, this.plan.focus_started,
-        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, this.plan.undo, id));
+        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, this.plan.undo, this.plan.strong_rabt, id));
     }
     const row = this.changedDay;
     if (row) {
-      batch.push(q(`UPDATE days SET assignment = ?, done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?, hifz_target = ?
-          WHERE user_id = ? AND day = ?`,
-        JSON.stringify(row.assignment), JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, row.hifzTarget, id, row.day));
+      batch.push(q(`UPDATE days SET assignment = ?, done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?, hifz_target = ?,
+          hifz_kinds = ? WHERE user_id = ? AND day = ?`,
+        JSON.stringify(row.assignment), JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, row.hifzTarget,
+        row.hifzKinds === null ? null : JSON.stringify(row.hifzKinds), id, row.day));
     }
     // One statement per table, however many rows: D1 limits the queries of one invocation.
     if (this.newDays.length) {
       batch.push(q(`INSERT INTO days (user_id, day, start_at, fajr_at, dhuhr_at, is_repeat, assignment, done_at,
-            excuse_at, excuse_reason, completed_at, verdict, closed_at, hifz_target)
+            excuse_at, excuse_reason, completed_at, verdict, closed_at, hifz_target, hifz_kinds)
           SELECT ?, json_extract(value, '$.day'), json_extract(value, '$.bounds.start'), json_extract(value, '$.bounds.fajr'),
             json_extract(value, '$.bounds.dhuhr'), json_extract(value, '$.isRepeat'), json_extract(value, '$.assignment'),
             json_extract(value, '$.doneAt'), json_extract(value, '$.excuseAt'), json_extract(value, '$.excuseReason'), json_extract(value, '$.completedAt'),
-            json_extract(value, '$.verdict'), json_extract(value, '$.closedAt'), json_extract(value, '$.hifzTarget') FROM json_each(?)`,
+            json_extract(value, '$.verdict'), json_extract(value, '$.closedAt'), json_extract(value, '$.hifzTarget'),
+            json(json_extract(value, '$.hifzKinds')) FROM json_each(?)`,
         id, JSON.stringify(this.newDays)));
     }
     if (this.newEvents.length) {
@@ -820,8 +846,8 @@ export class UserState {
       batch.push(q('DELETE FROM memorized WHERE user_id = ? AND unit IN (SELECT value FROM json_each(?))', id, JSON.stringify(this.forgotten)));
     }
     if (this.newMemorized.length) {
-      batch.push(q(`INSERT INTO memorized (user_id, unit, on_day)
-          SELECT ?, json_extract(value, '$.unit'), json_extract(value, '$.on') FROM json_each(?)`,
+      batch.push(q(`INSERT INTO memorized (user_id, unit, on_day, strong)
+          SELECT ?, json_extract(value, '$.unit'), json_extract(value, '$.on'), ifnull(json_extract(value, '$.strong'), 0) FROM json_each(?)`,
         id, JSON.stringify(this.newMemorized)));
     }
     if (this.newImport) {

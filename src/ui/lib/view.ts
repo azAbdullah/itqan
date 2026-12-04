@@ -1,5 +1,5 @@
 import { required, type WirdKind } from '../../domain/verdict';
-import type { LogVerdict, Me, Today } from '../../shared/api';
+import type { HifzKind, LogVerdict, Me, Today } from '../../shared/api';
 
 export const WIRD_NAME: Record<WirdKind, string> = {
   repeat: 'تكرار الأمس', rabt: 'الربط', review: 'المراجعة', hifz: 'الحفظ',
@@ -10,6 +10,10 @@ export const VERDICT_NAME: Record<LogVerdict, string> = {
   done: 'إتمام', caught_up: 'استدراك', excused: 'إتمام بعذر', missed: 'تفريط', suspended: 'موقوف',
 };
 export const LATE_EXCUSE_NAME = 'بعذر + استدراك';
+export const KIND_NAME: Record<HifzKind, string> = { new: 'حفظ جديد', weak: 'حفظ قديم ضعيف', strong: 'حفظ قديم قوي' };
+/** «حفظ جديد» for one kind, or each page's kind in order when they differ. */
+export const kindsText = (kinds: readonly HifzKind[]): string =>
+  new Set(kinds).size <= 1 ? KIND_NAME[kinds[0] ?? 'new'] : kinds.map((k, i) => `${i + 1}: ${KIND_NAME[k]}`).join('، ');
 
 /** Grows with every miss: 0 is calm, 4 (no chance left) is red. */
 export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
