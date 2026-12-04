@@ -7,6 +7,7 @@ import { HttpError, json, type Env } from './env';
 /** Closed verdicts, imported ones too, oldest first. */
 export interface VerdictRow { day: Day; verdict: string }
 
+const HISTORY_DAYS = 800;
 const empty = (): WeekStats => ({ done: 0, caught_up: 0, excused: 0, missed: 0, pages: 0 });
 
 /** The last seven closed days, and the seven before them. Pages count memorized halves / 2. */
@@ -50,8 +51,12 @@ export async function stats(env: Env, { session }: Authorized): Promise<Response
   // Of the last 30 closed days, how many recorded new pages: the pace of the forecast.
   const since = last ? addDays(last, -29) : null;
   const hifzDays = new Set(mem.filter((m) => m.on_day !== null && since !== null && m.on_day >= since).map((m) => m.on_day));
+  const pagesOn = new Map<Day, number>();
+  for (const m of mem) if (m.on_day) pagesOn.set(m.on_day, (pagesOn.get(m.on_day) ?? 0) + 0.5);
   const body: Stats = {
     ...weeks(rows, mem.map((m) => m.on_day), last), streak: streaks(rows), units: units.join(''),
+    // Every closed day of the last 800, for weekly and monthly tables on the device.
+    history: rows.slice(-HISTORY_DAYS).map((r) => [r.day, r.verdict, pagesOn.get(r.day) ?? 0]),
     days30: since ? rows.filter((r) => r.day >= since).length : 0, hifzDays30: hifzDays.size,
   };
   return json(body);

@@ -4,7 +4,7 @@ import type { Me, PageHistory, Stats as StatsData, WeekStats } from '../../share
 import { Button, Dialog, Note, Title, useApp } from '../components';
 import { dayName, hijriDate, num } from '../lib/format';
 import { call } from '../lib/http';
-import { forecastDays, KIND_NAME, mapStates, MAP_NAME, type MapState } from '../lib/view';
+import { byMonths, byWeeks, forecastDays, KIND_NAME, mapStates, MAP_NAME, type MapState } from '../lib/view';
 
 const WEEK_ROWS: [keyof WeekStats, string][] = [['done', 'إتمام'], ['caught_up', 'استدراك'], ['excused', 'بعذر'], ['missed', 'تفريط'], ['pages', 'صفحات محفوظة']];
 const WIRD: Record<PageHistory['days'][number]['wird'], string> = { repeat: 'تكرار الأمس', rabt: 'ربط', review: 'مراجعة' };
@@ -18,6 +18,41 @@ function Week({ s }: { s: StatsData }) {
         <tbody>{WEEK_ROWS.map(([k, label]) => <tr key={k}><th>{label}</th><td>{num(s.week[k])}</td><td>{num(s.prevWeek[k])}</td></tr>)}</tbody>
       </table>
       <p>سلسلتك الحالية بلا تفريط: {num(s.streak.current)}، وأطولها: {num(s.streak.longest)} (بالأيام).</p>
+    </section>
+  );
+}
+
+const MONTH_KEY = 'itqan-month';
+
+/** Weekly or monthly rows: the count of each verdict and a bar of the pages memorized. */
+function Periods({ me, s }: { me: Me; s: StatsData }) {
+  const { store } = useApp();
+  const [tab, setTab] = useState<'week' | 'month'>('week');
+  const [cal, setCal] = useState<'hijri' | 'gregorian'>(() => {
+    try { return store.deps.local.getItem(MONTH_KEY) === 'gregorian' ? 'gregorian' : 'hijri'; } catch { return 'hijri'; }
+  });
+  const pick = (c: 'hijri' | 'gregorian') => { setCal(c); try { store.deps.local.setItem(MONTH_KEY, c); } catch { /* kept for this visit */ } };
+  const rows = tab === 'week' ? byWeeks(s.history, 12) : byMonths(s.history, cal, me.hijriShift ?? 0);
+  const most = Math.max(1, ...rows.map((r) => r.pages));
+  return (
+    <section class="card" aria-label="إحصاءات أسبوعية وشهرية">
+      <div class="segments" role="group" aria-label="الفترة">
+        <button type="button" aria-pressed={tab === 'week'} onClick={() => setTab('week')}>أسبوعي</button>
+        <button type="button" aria-pressed={tab === 'month'} onClick={() => setTab('month')}>شهري</button>
+      </div>
+      {tab === 'month' && <div class="segments" role="group" aria-label="التقويم">
+        <button type="button" aria-pressed={cal === 'hijri'} onClick={() => pick('hijri')}>هجري</button>
+        <button type="button" aria-pressed={cal === 'gregorian'} onClick={() => pick('gregorian')}>ميلادي</button>
+      </div>}
+      {rows.length === 0 ? <p>لا أيام مغلقة بعد.</p> : (
+        <table class="week periods">
+          <thead><tr><th>{tab === 'week' ? 'الأسبوع' : 'الشهر'}</th><th>إتمام</th><th>استدراك</th><th>بعذر</th><th>تفريط</th><th>صفحات</th></tr></thead>
+          <tbody>{rows.map((r) => (
+            <tr key={r.label}><th>{r.label}</th><td>{num(r.done)}</td><td>{num(r.caught_up)}</td><td>{num(r.excused)}</td><td>{num(r.missed)}</td>
+              <td><progress class="bar" value={r.pages} max={most} aria-hidden="true" />{num(r.pages)}</td></tr>
+          ))}</tbody>
+        </table>
+      )}
     </section>
   );
 }
@@ -94,6 +129,7 @@ export function Stats({ me }: { me: Me }) {
       <Title sub={`المحفوظ ${num(me.memorizedUnits / 2)} من ${num(604)} صفحة`}>إحصائياتي</Title>
       {s === null ? <p class="center" role="status">جارٍ التحميل…</p> : s === 'failed' ? <Note tone="bad"><p>تعذّرت قراءة الإحصاءات من الخادم.</p></Note> : <>
         <Week s={s} />
+        <Periods me={me} s={s} />
         <Forecast me={me} s={s} />
         <MushafMap me={me} s={s} />
       </>}

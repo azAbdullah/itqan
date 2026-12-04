@@ -1,5 +1,6 @@
 import { required, type WirdKind } from '../../domain/verdict';
-import type { HifzKind, LogVerdict, Me, Today } from '../../shared/api';
+import { addDays } from '../../domain/dates';
+import type { HifzKind, LogVerdict, Me, Stats, Today } from '../../shared/api';
 
 export const WIRD_NAME: Record<WirdKind, string> = {
   repeat: 'تكرار الأمس', rabt: 'الربط', review: 'المراجعة', hifz: 'الحفظ',
@@ -43,6 +44,50 @@ export function forecastDays(leftUnits: number, dailyUnits: number, hifzDays30: 
   if (leftUnits <= 0) return 0;
   const pace = days30 > 0 ? hifzDays30 / days30 : 1;
   return pace > 0 ? Math.ceil(leftUnits / dailyUnits / pace) : null;
+}
+
+/** One row of the weekly or monthly table. */
+export interface Period { label: string; done: number; caught_up: number; excused: number; missed: number; pages: number }
+const tally = (label: string, rows: Stats['history']): Period => {
+  const p: Period = { label, done: 0, caught_up: 0, excused: 0, missed: 0, pages: 0 };
+  for (const [, v, pages] of rows) {
+    if (v === 'done' || v === 'caught_up' || v === 'excused' || v === 'missed') p[v]++;
+    p.pages += pages;
+  }
+  return p;
+};
+/** Seven-day blocks ending with the last closed day, newest first, like the 7-day comparison. */
+export function byWeeks(history: Stats['history'], count: number): Period[] {
+  const last = history[history.length - 1]?.[0];
+  if (!last) return [];
+  const out: Period[] = [];
+  for (let i = 0; i < count; i++) {
+    const to = addDays(last, -7 * i), from = addDays(to, -6);
+    const rows = history.filter(([d]) => d >= from && d <= to);
+    if (!rows.length && history[0]![0] > to) break;
+    out.push(tally(`${dayLabel(from)} – ${dayLabel(to)}`, rows));
+  }
+  return out;
+}
+const dayLabel = (d: string) => new Intl.DateTimeFormat('ar', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(Date.parse(`${d}T12:00:00Z`));
+/** The month of a program day; Hijri is Umm al-Qura moved by the admin's shift, like the monthly misses. */
+export function monthOf(day: string, kind: 'hijri' | 'gregorian', shift: number): { key: string; label: string } {
+  const at = Date.parse(`${day}T12:00:00Z`) + (kind === 'hijri' ? shift * 86_400_000 : 0);
+  const cal = kind === 'hijri' ? 'islamic-umalqura' : 'gregory';
+  const key = new Intl.DateTimeFormat(`en-u-ca-${cal}-nu-latn`, { year: 'numeric', month: '2-digit', timeZone: 'UTC' }).format(at);
+  const label = new Intl.DateTimeFormat(`ar-u-ca-${cal}-nu-arab`, { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(at);
+  return { key, label };
+}
+/** Every month of the record, newest first. */
+export function byMonths(history: Stats['history'], kind: 'hijri' | 'gregorian', shift: number): Period[] {
+  const groups = new Map<string, { label: string; rows: Stats['history'] }>();
+  for (const row of history) {
+    const m = monthOf(row[0], kind, shift);
+    const g = groups.get(m.key) ?? { label: m.label, rows: [] };
+    g.rows.push(row);
+    groups.set(m.key, g);
+  }
+  return [...groups.values()].map((g) => tally(g.label, g.rows)).reverse();
 }
 
 /** Grows with every miss: 0 is calm, 4 (no chance left) is red. */

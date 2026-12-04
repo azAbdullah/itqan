@@ -131,6 +131,8 @@ export interface Stats {
   units: string;
   /** Of the last 30 closed days, how many recorded new pages. */
   days30: number; hifzDays30: number;
+  /** Each closed day, oldest first: [day, verdict, pages memorized that day]. At most 800. */
+  history: [Day, string, number][];
 }
 /** GET /api/page?n=: one page's history over the last 400 days. */
 export interface PageHistory {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { addDays } from '../../domain/dates';
 import { tahzib } from '../../domain/wird';
 import type { LogDay, Me, Today } from '../../shared/api';
 import { boundaryDelay, clockOffset, deadline } from './clock';
@@ -9,7 +10,7 @@ import { appendDays, filterLog, parseLog } from './log';
 import { checkConfig, countPages, covers, juzRange, mergeRanges, parseCities, removeRange } from './setup';
 import { browserStore, clearAll, loadMe, memoryStore, saveMe } from './storage';
 import { strategy } from './swStrategy';
-import { forecastDays, mapStates, screenFor, tabOf, todayView } from './view';
+import { byMonths, byWeeks, forecastDays, mapStates, monthOf, screenFor, tabOf, todayView } from './view';
 
 const pages = (from: number, to: number) => Array.from({ length: (to - from + 1) * 2 }, (_, i) => from * 2 - 1 + i);
 const today = (over: Partial<Today> = {}): Today => ({
@@ -233,5 +234,27 @@ describe('the guide', () => {
     expect(screenFor('ready', fresh, '', true)).toEqual({ name: 'setup' });
     expect(screenFor('ready', { ...fresh, name: '' }, '', false)).toEqual({ name: 'name' });
     expect(screenFor('ready', me(), '#/guide', true)).toEqual({ name: 'guide' });
+  });
+});
+
+describe('weekly and monthly tables', () => {
+  const h = (from: string, n: number, verdict = 'done', pages = 1): [string, string, number][] =>
+    Array.from({ length: n }, (_, i) => [addDays(from, i), verdict, pages]);
+  it('weeks are seven-day blocks ending with the last closed day, newest first', () => {
+    const rows = [...h('2026-11-01', 10), ...h('2026-11-11', 4, 'missed', 0)];
+    const w = byWeeks(rows, 12);
+    expect(w).toHaveLength(2);
+    expect(w[0]).toMatchObject({ done: 3, missed: 4, pages: 3 });
+    expect(w[1]).toMatchObject({ done: 7, missed: 0, pages: 7 });
+    expect(byWeeks([], 12)).toEqual([]);
+  });
+  it('months group by Hijri (with the shift) or Gregorian month', () => {
+    // 1 Jumada al-Akhirah 1448 is 2026-11-11 in Umm al-Qura.
+    expect(monthOf('2026-11-10', 'hijri', 0).key).not.toBe(monthOf('2026-11-11', 'hijri', 0).key);
+    expect(monthOf('2026-11-10', 'hijri', 1).key).toBe(monthOf('2026-11-11', 'hijri', 0).key);
+    expect(monthOf('2026-11-30', 'gregorian', 0).key).not.toBe(monthOf('2026-12-01', 'gregorian', 0).key);
+    const rows = h('2026-11-25', 10);
+    expect(byMonths(rows, 'gregorian', 0).map((m) => m.done)).toEqual([4, 6]);
+    expect(byMonths(rows, 'hijri', 0).map((m) => m.done)).toEqual([10]);
   });
 });
