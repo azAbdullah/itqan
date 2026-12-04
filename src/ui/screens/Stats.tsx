@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { JUZ_START, surahsOn } from '../../domain/quran';
+import { surahsOn } from '../../domain/quran';
 import type { Me, PageHistory, Stats as StatsData, WeekStats } from '../../shared/api';
 import { Button, Dialog, Note, Title, useApp } from '../components';
 import { dayName, hijriDate, num } from '../lib/format';
@@ -96,10 +96,16 @@ function History({ page, onClose }: { page: number; onClose: () => void }) {
   );
 }
 
+/**
+ * Rows of the map as the owner asked: 1–21, 22–41, then 20 pages each, and 582–604 last.
+ * Display only; the real juz starts (JUZ_START) still decide the surah and juz choice.
+ */
+export const MAP_JUZ = Array.from({ length: 30 }, (_, i) => [i === 0 ? 1 : 20 * i + 2, i === 29 ? 604 : 20 * i + 21] as const);
+
 function MushafMap({ me, s }: { me: Me; s: StatsData }) {
   const states = mapStates(s.units, me.today);
   const [open, setOpen] = useState<number | null>(null);
-  const juz = JUZ_START.map((start, i) => [start, (JUZ_START[i + 1] ?? 605) - 1] as const);
+  const juz = MAP_JUZ;
   return (
     <section class="card" aria-label="خريطة المصحف">
       <h2>خريطة المصحف</h2>
