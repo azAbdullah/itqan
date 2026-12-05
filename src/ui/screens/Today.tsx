@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { surahsOn } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
 import type { ReviewItem } from '../../domain/wird';
-import type { HifzKind, LogVerdict, Me, Today as TodayData } from '../../shared/api';
+import type { HifzKind, HifzOn, LogVerdict, Me, Today as TodayData } from '../../shared/api';
 import { Button, Choices, Dialog, Icon, Note, Title, useApp, Verdict, type IconName } from '../components';
 import { boundaryDelay, deadline } from '../lib/clock';
 import { addCount, draftKey, HIFZ_STEPS, KIND_TARGET, keepHifzPages, kindKey, kindOf, kindsOf, loadDraft, markKey, MIN_SESSION, repeated, sessionKey, sessionNeeds, stepKey, TARGET, toggleCheck, twoSessions, TWO_SESSIONS, wirdKey, type Draft } from '../lib/drafts';
@@ -333,10 +333,31 @@ function Complete({ today, remaining, stepsLeft, ready, d }: { today: TodayData;
   const busy = s.busy === 'finish';
   const hifz = today.hifz.length > 0 && today.doneAt.hifz === undefined && !!d.draft.checks[wirdKey('hifz')];
   const left = [stepsLeft > 0 && `خطوات الحفظ (${num(stepsLeft)})`, ...remaining.map((k) => WIRD_NAME[k])].filter(Boolean).join('، ');
+  const [asking, setAsking] = useState(false);
+  const finish = (hifzOn?: HifzOn) => {
+    setAsking(false);
+    void store.write({ type: 'finish', day: today.day, hifz, target: hifz ? kindsOf(d.draft, today.hifz) : null, ...(hifzOn ? { hifzOn } : {}) });
+  };
+  // Catching up with hifz: ask when it was memorized, which decides the day of its repeat.
+  const catchingUp = today.isGrace || Date.now() + s.offset >= today.fajr;
   return (
     <section class={`complete ${ready ? 'ready' : ''}`} aria-label="إتمام اليوم">
       <Button kind="main" busy={busy} disabled={!ready || !store.canWrite}
-        onClick={() => void store.write({ type: 'finish', day: today.day, hifz, target: hifz ? kindsOf(d.draft, today.hifz) : null })}><Icon name="check" /> تأكيد إتمام البرنامج</Button>
+        onClick={() => (hifz && catchingUp ? setAsking(true) : finish())}><Icon name="check" /> تأكيد إتمام البرنامج</Button>
+      {asking && (
+        <Dialog title="حفظت البارحة ولا اليوم؟" onClose={() => setAsking(false)}>
+          <p>أنت تستدرك ورد {dayName(today.day)}. متى حفظت صفحات الحفظ؟</p>
+          <ul>
+            <li><strong>البارحة:</strong> حفظتها في يومها وتأخرت في غيرها، فتكرار الأمس لها <strong>اليوم</strong>.</li>
+            <li><strong>اليوم:</strong> حفظتها الآن في الاستدراك، فتكرار الأمس لها <strong>غدًا</strong>.</li>
+          </ul>
+          <div class="row">
+            <Button kind="main" disabled={!store.canWrite} onClick={() => finish('yesterday')}>حفظتها البارحة</Button>
+            <Button kind="main" disabled={!store.canWrite} onClick={() => finish('today')}>حفظتها اليوم</Button>
+          </div>
+          <Button onClick={() => setAsking(false)}>رجوع</Button>
+        </Dialog>
+      )}
       <p class="hint center-text">{ready ? <strong>لم يُسجّل شيء بعد. {today.isGrace ? 'من لم يضغط حتى الظهر حُسب يومه تفريطًا.' : 'الضغط بعد الفجر استدراك، ومن لم يضغط حتى الظهر حُسب يومه تفريطًا.'}</strong>
         : left ? `بقي: ${left}.` : 'الإتمام غير متاح الآن حسب الخادم.'}</p>
     </section>

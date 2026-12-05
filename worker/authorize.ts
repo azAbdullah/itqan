@@ -19,6 +19,8 @@ export interface Route {
   states: readonly AccountState[];
   /** Allowed body fields; a body must have exactly these. Undefined means no body. */
   fields?: readonly string[];
+  /** Body fields that may be left out (added later, so older apps still work). */
+  optional?: readonly string[];
   /** Allowed query parameters. */
   query?: readonly string[];
   /** Every write needs Origin and CSRF; keyed ones an idempotency key as well. */
@@ -80,7 +82,7 @@ export async function checkCsrf(request: Request, env: Env, session: Session): P
   if (!await sameText(request.headers.get('X-CSRF-Token') ?? '', session.csrf)) throw new HttpError('forbidden');
 }
 
-async function readBody(request: Request, fields: readonly string[], max: number): Promise<Record<string, unknown>> {
+async function readBody(request: Request, fields: readonly string[], optional: readonly string[], max: number): Promise<Record<string, unknown>> {
   if (Number(request.headers.get('Content-Length') ?? 0) > max) throw new HttpError('too_large');
   if (!/^application\/json(;|$)/i.test(request.headers.get('Content-Type') ?? '')) throw new HttpError('bad_request');
   const chunks: Uint8Array[] = [];
@@ -97,13 +99,13 @@ async function readBody(request: Request, fields: readonly string[], max: number
   for (const part of chunks) { bytes.set(part, at); at += part.byteLength; }
   let value: unknown;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes)); } catch { throw new HttpError('bad_request'); }
-  return exactFields(value, fields);
+  return exactFields(value, fields, optional);
 }
 
-export function exactFields(value: unknown, fields: readonly string[]): Record<string, unknown> {
+export function exactFields(value: unknown, fields: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new HttpError('bad_request');
   const keys = Object.keys(value);
-  if (keys.length !== fields.length || !fields.every((f) => Object.hasOwn(value, f))) throw new HttpError('bad_request');
+  if (!fields.every((f) => Object.hasOwn(value, f)) || !keys.every((k) => fields.includes(k) || optional.includes(k))) throw new HttpError('bad_request');
   return value as Record<string, unknown>;
 }
 
@@ -125,7 +127,7 @@ export async function authorize(request: Request, env: Env, route: Route, now: n
       key = (request.headers.get('Idempotency-Key') ?? '').toLowerCase();
       if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(key)) throw new HttpError('bad_request');
     }
-    if (route.fields) body = await readBody(request, route.fields, route.maxBody ?? MAX_BODY);
+    if (route.fields) body = await readBody(request, route.fields, route.optional ?? [], route.maxBody ?? MAX_BODY);
   }
   return { session, body, key };
 }

@@ -4,7 +4,7 @@ import { focusPages, type Focus } from '../src/domain/quran';
 import { LONG_SUSPENSION_DAYS, REST_DAYS, standing, type Standing, type StandingEvent } from '../src/domain/standing';
 import { canComplete, canExcuse, judge, required, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
 import { freshAssignment, memorize, nextHifz, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
-import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzKind, HifzTarget, LegacyRow, LogVerdict, Me, RestState, ReviewDays, StrongRabt, Today } from '../src/shared/api';
+import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzKind, HifzOn, HifzTarget, LegacyRow, LogVerdict, Me, RestState, ReviewDays, StrongRabt, Today } from '../src/shared/api';
 import type { User } from './authorize';
 import { cityById } from './cities';
 import { HttpError } from './env';
@@ -543,11 +543,12 @@ export class UserState {
     await this.mark(row, wird, now);
   }
 
-  private async mark(row: DayRow, wird: WirdKind, now: number, strongPages: ReadonlySet<number> = new Set()): Promise<void> {
+  /** onDay: the day the hifz is dated; by default the program day of the press. */
+  private async mark(row: DayRow, wird: WirdKind, now: number, strongPages: ReadonlySet<number> = new Set(), onDay?: Day): Promise<void> {
     row.doneAt = { ...row.doneAt, [wird]: now };
     this.touch(row);
     if (wird !== 'hifz') return;
-    const on = this.programDay(now);
+    const on = onDay ?? this.programDay(now);
     const known = await this.memorizedAmong(row.assignment.hifz);
     const units = row.assignment.hifz.filter((u) => !known.has(u));
     const after = memorize({
@@ -566,11 +567,17 @@ export class UserState {
 
   /** The marks are kept on the device until now: this records all of them and closes the day. */
   /** target is 30 or 40 for the whole day (an older app), or the kind of each page in order. */
-  async finish(day: Day, hifz: boolean, target: HifzTarget | HifzKind[] | null, now: number): Promise<void> {
+  /**
+   * hifzOn 'yesterday' (only when catching up, with hifz): the student memorized on the day itself
+   * and only pressed later, so the pages are dated that day and repeat on the catch-up day.
+   */
+  async finish(day: Day, hifz: boolean, target: HifzTarget | HifzKind[] | null, now: number, hifzOn: HifzOn = 'today'): Promise<void> {
     const row = this.openRow(day);
     const left = required(row.assignment).filter((k) => row.doneAt[k] === undefined);
     const withHifz = hifz && left.includes('hifz');
     if (hifz !== withHifz || (target !== null) !== withHifz) throw new HttpError('bad_request');
+    const catchingUp = row.bounds !== null && now >= row.bounds.fajr && now < row.bounds.dhuhr;
+    if (hifzOn === 'yesterday' && !(withHifz && catchingUp)) throw new HttpError('bad_request');
     const pages = [...new Set(row.assignment.hifz.map(pageOf))].sort((a, b) => a - b);
     if (Array.isArray(target) && target.length !== pages.length) throw new HttpError('bad_request');
     const strongPages = new Set(Array.isArray(target) ? pages.filter((_, i) => target[i] === 'strong') : []);
@@ -579,11 +586,11 @@ export class UserState {
     if (!canComplete(row.assignment, { ...this.progress(row), doneAt }, row.bounds!, now)) throw new HttpError('not_complete');
     const undo = this.snapshot(day);
     const before = this.newMemorized.length;
-    for (const k of kinds) await this.mark(row, k, now, strongPages);
+    for (const k of kinds) await this.mark(row, k, now, strongPages, hifzOn === 'yesterday' ? row.day : undefined);
     if (withHifz && Array.isArray(target)) row.hifzKinds = target;
     else if (withHifz) row.hifzTarget = target as HifzTarget;
     undo.units = this.newMemorized.slice(before).map((m) => m.unit);
-    this.complete(day, now, undo);
+    this.complete(day, now, undo, withHifz && catchingUp ? { hifzOn } : {});
   }
 
   private snapshot(day: Day): Undo {
@@ -688,7 +695,7 @@ export class UserState {
     this.record(now, 'excused', day, { reason });
   }
 
-  complete(day: Day, now: number, undo: Undo = this.snapshot(day)): void {
+  complete(day: Day, now: number, undo: Undo = this.snapshot(day), detail: { hifzOn?: HifzOn } = {}): void {
     const row = this.openRow(day);
     if (!canComplete(row.assignment, this.progress(row), row.bounds!, now)) throw new HttpError('not_complete');
     row.completedAt = now;
@@ -696,7 +703,7 @@ export class UserState {
     if (verdict !== 'done' && verdict !== 'caught_up' && verdict !== 'excused') throw new Error('bad_verdict');
     this.close(row, verdict, now);
     this.plan.undo = JSON.stringify({ ...undo, nextAfter: this.plan.next_focus } satisfies Undo);
-    this.record(now, 'completed', day, { verdict });
+    this.record(now, 'completed', day, { verdict, ...detail });
   }
 
   pledge(version: number, now: number): void {

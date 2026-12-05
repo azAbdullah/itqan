@@ -346,3 +346,34 @@ describe('undoing a completion', () => {
     expect(() => w.sql(`UPDATE days SET verdict = NULL, closed_at = NULL, completed_at = NULL WHERE day = '${D}'`)).toThrow(/day_fixed/);
   });
 });
+
+describe('catching up: memorized yesterday or today', () => {
+  it.each([
+    ['yesterday', D, [1, 2]],
+    ['today', after(1), []],
+  ])('%s', async (hifzOn, memorizedOn, repeatNow) => {
+    const { w, u } = await started();
+    w.now = bounds(D).fajr + 1;
+    expect((await u.post('/api/finish', { ...FULL, hifzOn })).status).toBe(200);
+    expect(row(w).verdict).toBe('caught_up');
+    expect(w.sql('SELECT unit, on_day FROM memorized WHERE unit < 3')).toEqual([{ unit: 1, on_day: memorizedOn }, { unit: 2, on_day: memorizedOn }]);
+    expect((await u.me()).today).toMatchObject({ day: after(1), repeat: repeatNow });
+    expect(JSON.parse(w.sql(`SELECT data FROM events WHERE kind = 'completed'`)[0].data)).toMatchObject({ verdict: 'caught_up', hifzOn });
+    if (hifzOn === 'today') {
+      w.now = bounds(after(1)).fajr - 1;
+      expect((await u.finish()).status).toBe(200);
+      w.now = bounds(after(1)).fajr + 1;
+      expect((await u.me()).today).toMatchObject({ day: after(2), repeat: expect.arrayContaining([1, 2]) });
+    }
+  });
+
+  it('«yesterday» is refused before fajr, and unknown answers or fields are refused', async () => {
+    const { w, u } = await started();
+    expect((await u.post('/api/finish', { ...FULL, hifzOn: 'yesterday' })).body).toEqual({ error: 'bad_request' });
+    w.now = bounds(D).fajr + 1;
+    expect((await u.post('/api/finish', { ...FULL, hifzOn: 'later' })).body).toEqual({ error: 'bad_request' });
+    expect((await u.post('/api/finish', { ...FULL, extra: 1 })).body).toEqual({ error: 'bad_request' });
+    expect(row(w).verdict).toBeNull();
+    expect((await u.post('/api/finish', FULL)).status).toBe(200);
+  });
+});

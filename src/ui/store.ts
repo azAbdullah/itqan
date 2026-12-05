@@ -1,6 +1,6 @@
 import type { Day } from '../domain/dates';
 import type { WirdKind } from '../domain/verdict';
-import type { Config, ExcuseKind, HifzKind, HifzTarget, ReviewDays, StrongRabt, LogVerdict, Me, PriorRange } from '../shared/api';
+import type { Config, ExcuseKind, HifzKind, HifzOn, HifzTarget, ReviewDays, StrongRabt, LogVerdict, Me, PriorRange } from '../shared/api';
 import { clockOffset } from './lib/clock';
 import { carryHifz, pruneDrafts } from './lib/drafts';
 import { call, message, type Fetch } from './lib/http';
@@ -16,7 +16,7 @@ export type Write =
   | { type: 'done'; day: Day; wird: WirdKind }
   | { type: 'excuse'; day: Day; reason: string }
   | { type: 'complete'; day: Day }
-  | { type: 'finish'; day: Day; hifz: boolean; target: HifzTarget | HifzKind[] | null }
+  | { type: 'finish'; day: Day; hifz: boolean; target: HifzTarget | HifzKind[] | null; hifzOn?: HifzOn }
   | { type: 'excuses'; from: Day; to: Day; kind: ExcuseKind; details: string }
   | { type: 'endExcuse'; id: string }
   | { type: 'undo'; day: Day }
@@ -60,7 +60,7 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'done': return post('/api/done', { day: w.day, wird: w.wird });
     case 'excuse': return post('/api/excuse', { day: w.day, reason: w.reason });
     case 'complete': return post('/api/complete', { day: w.day });
-    case 'finish': return post('/api/finish', { day: w.day, hifz: w.hifz, target: w.target });
+    case 'finish': return post('/api/finish', { day: w.day, hifz: w.hifz, target: w.target, ...(w.hifzOn ? { hifzOn: w.hifzOn } : {}) });
     case 'excuses': return post('/api/excuses', { from: w.from, to: w.to, kind: w.kind, details: w.details });
     case 'undo': return post('/api/undo', { day: w.day });
     case 'endExcuse': return post('/api/excuses/end', { id: w.id });

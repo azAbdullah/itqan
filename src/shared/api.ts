@@ -195,7 +195,9 @@ export interface ApiError { error: ErrorCode }
 export interface DoneBody { day: Day; wird: WirdKind }
 export interface ExcuseBody { day: Day; reason: string }
 export interface CompleteBody { day: Day }
-export interface FinishBody { day: Day; hifz: boolean; target: HifzTarget | null }
+/** When catching up a day with hifz: memorized on the day itself, or only now. */
+export type HifzOn = 'yesterday' | 'today';
+export interface FinishBody { day: Day; hifz: boolean; target: HifzTarget | null; hifzOn?: HifzOn }
 export interface ExcusesBody { from: Day; to: Day; kind: ExcuseKind; details: string }
 export interface ImportBody { config: Config; source: string; rows: LegacyRow[] }
 export interface FocusBody { focus: Focus | null }

@@ -74,10 +74,11 @@ export const ENDPOINTS: Endpoint[] = [
     action: (s, b, now) => s.complete(parseDayField(b.day), now),
   },
   {
-    method: 'POST', path: '/api/finish', states: ['active'], fields: ['day', 'hifz', 'target'], keyed: true,
+    method: 'POST', path: '/api/finish', states: ['active'], fields: ['day', 'hifz', 'target'], optional: ['hifzOn'], keyed: true,
     action: (s, b, now) => {
       if (typeof b.hifz !== 'boolean') throw new HttpError('bad_request');
-      return s.finish(parseDayField(b.day), b.hifz, parseTarget(b.target), now);
+      if (b.hifzOn !== undefined && b.hifzOn !== 'yesterday' && b.hifzOn !== 'today') throw new HttpError('bad_request');
+      return s.finish(parseDayField(b.day), b.hifz, parseTarget(b.target), now, b.hifzOn ?? 'today');
     },
   },
   {
