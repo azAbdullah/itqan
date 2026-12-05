@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Button, Dialog, Note, Title, useApp } from '../components';
 import { dayName, num, time } from '../lib/format';
 import {
-  allRecordings, byDay, clearRecordings, info, keepRate, RATES, recordingsOf, recordType, removeRecording,
-  saveRecording, savedRate, sizeText, type Recording, type RecordingInfo,
+  allRecordings, audioConstraints, byDay, clearRecordings, clockText, info, keepMic, keepNoise, keepRate, RATES, recordingsOf,
+  recordType, removeRecording, saveRecording, savedMic, savedNoise, savedRate, sizeText, type Recording, type RecordingInfo,
 } from '../lib/recordings';
 
 const length = (ms: number) => {
@@ -28,16 +28,39 @@ export function RecordSheet({ day, pages, onRecorded, onClose }: { day: string; 
   const [rate, setRate] = useState(() => savedRate(store.deps.local));
   const [state, setState] = useState<'idle' | 'recording' | 'denied' | 'unsupported' | 'failed'>('idle');
   const rec = useRef<{ r: MediaRecorder; started: number; stream: MediaStream } | null>(null);
+  const [noise, setNoise] = useState(() => savedNoise(store.deps.local));
+  const [mic, setMic] = useState(() => savedMic(store.deps.local));
+  const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
+  const [now, setNow] = useState(0);
   const load = () => void recordingsOf(day, page).then(setList, () => setState('failed'));
   useEffect(load, [day, page]);
   useEffect(() => () => { rec.current?.stream.getTracks().forEach((t) => t.stop()); }, []);
+  // The microphones on this device, Bluetooth ones included; names show once the microphone was allowed.
+  const findMics = () => void navigator.mediaDevices?.enumerateDevices?.().then((all) => setMics(all.filter((d) => d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== '')), () => setMics([]));
+  useEffect(() => {
+    findMics();
+    navigator.mediaDevices?.addEventListener?.('devicechange', findMics);
+    return () => navigator.mediaDevices?.removeEventListener?.('devicechange', findMics);
+  }, []);
+  useEffect(() => {
+    if (state !== 'recording') return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [state]);
 
   const start = async () => {
     const type = typeof MediaRecorder === 'undefined' ? null : recordType((t) => MediaRecorder.isTypeSupported(t));
     if (!type || !navigator.mediaDevices?.getUserMedia) { setState('unsupported'); return; }
     let stream: MediaStream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { setState('denied'); return; }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints(mic, noise) }); } catch (e) {
+      // The chosen microphone is gone (a headset taken off): fall back to the default one.
+      if (!mic || (e as Error).name !== 'OverconstrainedError') { setState('denied'); return; }
+      pickMic('');
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints('', noise) }); } catch { setState('denied'); return; }
+    }
+    findMics();
     const r = new MediaRecorder(stream, { mimeType: type }), chunks: Blob[] = [], started = Date.now();
+    setNow(started);
     r.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
     r.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
@@ -54,13 +77,28 @@ export function RecordSheet({ day, pages, onRecorded, onClose }: { day: string; 
     setState('recording');
   };
   const pick = (x: number) => { setRate(x); keepRate(store.deps.local, x); };
+  const pickMic = (id: string) => { setMic(id); keepMic(store.deps.local, id); };
+  const pickNoise = (on: boolean) => { setNoise(on); keepNoise(store.deps.local, on); };
+  const recording = state === 'recording';
 
   return (
     <Dialog sheet title="تسجيل الحفظ" onClose={() => { rec.current?.r.stop(); onClose(); }}>
       {pages.length > 1 && <div class="chips">{pages.map((p) => <button type="button" key={p} class="chip" aria-pressed={p === page} disabled={state === 'recording'} onClick={() => setPage(p)}>صفحة {num(p)}</button>)}</div>}
       <p class="hint">التسجيلات على جهازك فقط ولا تُرسل، وتبقى حتى تحذفها.</p>
-      {state === 'recording'
-        ? <Button kind="danger" onClick={() => rec.current?.r.stop()}>أوقف التسجيل</Button>
+      {mics.length > 1 && (
+        <label class="field">الميكروفون
+          <select value={mics.some((m) => m.deviceId === mic) ? mic : ''} disabled={recording} onChange={(e) => pickMic(e.currentTarget.value)}>
+            <option value="">الافتراضي</option>
+            {mics.map((m, i) => <option key={m.deviceId} value={m.deviceId}>{m.label || `ميكروفون ${num(i + 1)}`}</option>)}
+          </select>
+        </label>
+      )}
+      <label class="mark"><input type="checkbox" checked={noise} disabled={recording} onChange={(e) => pickNoise(e.currentTarget.checked)} /><span>عزل الضوضاء</span></label>
+      {recording
+        ? <>
+          <p class="lead center-text" role="timer" aria-live="off">{clockText(now - (rec.current?.started ?? now))}</p>
+          <Button kind="danger" onClick={() => rec.current?.r.stop()}>أوقف التسجيل</Button>
+        </>
         : <Button kind="main" onClick={() => void start()}>ابدأ تسجيل صفحة {num(page)}</Button>}
       {state === 'denied' && <Note tone="warn"><p>لم يُسمح باستعمال الميكروفون. اسمح له من إعدادات المتصفح ثم أعد المحاولة.</p></Note>}
       {state === 'unsupported' && <Note tone="warn"><p>هذا المتصفح لا يدعم التسجيل.</p></Note>}

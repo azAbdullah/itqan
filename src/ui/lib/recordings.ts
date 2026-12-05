@@ -2,6 +2,8 @@
  * Recitation recordings, kept on this device only (IndexedDB). Nothing here is ever sent.
  * They stay until the user deletes them; clearing the browser's data removes them too.
  */
+import { num } from './format';
+
 export interface Recording { id: string; day: string; page: number; at: number; ms: number; type: string; blob: Blob }
 export type RecordingInfo = Omit<Recording, 'blob'> & { size: number };
 
@@ -77,3 +79,22 @@ export const keepRate = (store: Pick<Storage, 'setItem'>, rate: number): void =>
 
 export const sizeText = (bytes: number): string =>
   bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} ك.ب` : `${(bytes / 1024 / 1024).toFixed(1)} م.ب`;
+
+/** Time on the recording clock, e.g. ٢:٠٥. */
+export function clockText(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${num(Math.floor(s / 60))}:${num(Math.floor((s % 60) / 10))}${num(s % 10)}`;
+}
+
+const NOISE_KEY = 'itqan-noise', MIC_KEY = 'itqan-mic';
+/** Noise suppression is off unless the user turned it on on this device. */
+export const savedNoise = (store: Pick<Storage, 'getItem'>): boolean => store.getItem(NOISE_KEY) === '1';
+export const keepNoise = (store: Pick<Storage, 'setItem'>, on: boolean): void => { try { store.setItem(NOISE_KEY, on ? '1' : '0'); } catch { /* only this visit */ } };
+/** The chosen microphone; '' is the device's default (iPhone always picks it itself). */
+export const savedMic = (store: Pick<Storage, 'getItem'>): string => store.getItem(MIC_KEY) ?? '';
+export const keepMic = (store: Pick<Storage, 'setItem'>, id: string): void => { try { store.setItem(MIC_KEY, id); } catch { /* only this visit */ } };
+
+/** What to ask the browser for. A browser turns noise suppression on by itself unless told not to. */
+export function audioConstraints(mic: string, noise: boolean): MediaTrackConstraints {
+  return { noiseSuppression: noise, ...(mic ? { deviceId: { exact: mic } } : {}) };
+}
