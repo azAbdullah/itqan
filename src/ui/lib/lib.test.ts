@@ -292,3 +292,16 @@ describe('the time of each wird on this device', () => {
     expect(loadDraft(kv, 'a', 'd').at).toEqual({});
   });
 });
+
+describe('the summary of an update', () => {
+  it('shows once to an account with a wird, before anything else, and not on setup, revoked or a follower only', () => {
+    expect(screenFor('ready', me(), '', true, false)).toEqual({ name: 'news' });
+    expect(screenFor('ready', me(), '#/log', true, false)).toEqual({ name: 'news' });
+    expect(screenFor('ready', me(), '', true, true)).toEqual({ name: 'today' });
+    expect(screenFor('ready', me({ state: 'setup', today: null }), '', true, false)).toEqual({ name: 'setup' });
+    expect(screenFor('ready', me({ state: 'revoked', today: null }), '', true, false)).toEqual({ name: 'revoked' });
+    expect(screenFor('ready', me({ role: 'supervisor', state: 'setup', today: null }), '', true, false)).toEqual({ name: 'students' });
+    expect(screenFor('ready', me({ name: '' }), '', true, false)).toEqual({ name: 'name' });
+    expect(tabOf({ name: 'news' })).toBeNull();
+  });
+});

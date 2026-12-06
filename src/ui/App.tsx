@@ -13,6 +13,7 @@ import { NameScreen } from './screens/Name';
 import { Stats } from './screens/Stats';
 import { Recordings } from './screens/Recorder';
 import { Guide, GUIDE_KEY } from './screens/Guide';
+import { NEWS_ID, NEWS_KEY, WhatsNew } from './screens/WhatsNew';
 import { Setup } from './screens/Setup';
 import { Student, Students } from './screens/Students';
 import { Today } from './screens/Today';
@@ -85,7 +86,8 @@ export function App() {
   const [more, setMore] = useState(false);
   const me = s.me;
   const [guideSeen, setGuideSeen] = useState(() => { try { return store.deps.local.getItem(GUIDE_KEY) !== null; } catch { return true; } });
-  const screen = screenFor(s.phase, me, hash, guideSeen);
+  const [newsSeen, setNewsSeen] = useState(() => { try { return store.deps.local.getItem(NEWS_KEY) === NEWS_ID; } catch { return true; } });
+  const screen = screenFor(s.phase, me, hash, guideSeen, newsSeen);
   const tab = tabOf(screen);
   // A newly closed day makes the loaded log out of date.
   const log = useLog(me ? userId(me) : '', `${me?.today?.day}:${me?.today?.verdict}:${me?.state}`);
@@ -107,7 +109,8 @@ export function App() {
       case 'excuses': return <Excuses me={me!} />;
       case 'stats': return <Stats me={me!} />;
       case 'recordings': return <Recordings />;
-      case 'guide': return <Guide first={hash !== '#/guide'} onDone={() => setGuideSeen(true)} />;
+      case 'news': return <WhatsNew onDone={() => setNewsSeen(true)} />;
+      case 'guide': return <Guide first={hash !== '#/guide'} onDone={() => { setGuideSeen(true); setNewsSeen(true); }} />;
       case 'settings': return <Settings me={me!} />;
       case 'students': return <Students />;
       case 'student': return <Student key={screen.id} id={screen.id} />;

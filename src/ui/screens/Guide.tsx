@@ -1,4 +1,5 @@
 import { Title, useApp } from '../components';
+import { NEWS_ID, NEWS_KEY } from './WhatsNew';
 
 /** Seen on this device; outside the hifz: drafts so pruning never removes it. */
 export const GUIDE_KEY = 'itqan-guide-seen';
@@ -43,7 +44,11 @@ const PARTS: [string, string[]][] = [
 export function Guide({ first, onDone }: { first: boolean; onDone: () => void }) {
   const { store } = useApp();
   const done = () => {
-    try { store.deps.local.setItem(GUIDE_KEY, '1'); } catch { /* a full storage only shows it again */ }
+    try {
+      store.deps.local.setItem(GUIDE_KEY, '1');
+      // Whoever just read how it works needs no summary of what changed.
+      store.deps.local.setItem(NEWS_KEY, NEWS_ID);
+    } catch { /* a full storage only shows it again */ }
     onDone();
     if (!first) history.back();
   };

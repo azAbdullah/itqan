@@ -99,6 +99,7 @@ export type Phase = 'loading' | 'signin' | 'error' | 'ready';
 export type Screen =
   | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' | 'stats' | 'guide' | 'recordings' }
   | { name: 'day'; day: string }
+  | { name: 'news' }
   | { name: 'students' }
   | { name: 'student'; id: string };
 
@@ -106,13 +107,15 @@ export const tabOf = (s: Screen): Tab | null =>
   s.name === 'students' || s.name === 'student' ? 'students' : s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' || s.name === 'admin' || s.name === 'recordings' ? 'more' : s.name === 'amount' ? 'amount'
     : s.name === 'today' || s.name === 'excuses' || s.name === 'stats' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
 
-export function screenFor(phase: Phase, me: Me | null, hash: string, guideSeen = true): Screen {
+export function screenFor(phase: Phase, me: Me | null, hash: string, guideSeen = true, newsSeen = true): Screen {
   if (phase !== 'ready') return { name: phase };
   if (!me) return { name: 'loading' };
   // Nothing opens before the user writes a name; Google's is never taken.
   if (me.name === '' && me.state !== 'revoked') return { name: 'name' };
   // A new account reads how it works once, after its name and before the setup; a follower only has no wird to read about.
   if ((me.state === 'setup' && !guideSeen && me.role !== 'supervisor') || hash === '#/guide') return { name: 'guide' };
+  // The summary of an update, once per device, to an account that has a wird running.
+  if (!newsSeen && me.role !== 'supervisor' && me.state !== 'setup' && me.state !== 'revoked') return { name: 'news' };
   // Hiding it is not protection: the server refuses everyone else.
   if (hash === '#/admin' && me.isAdmin) return { name: 'admin' };
   // Followers: the students' screens. A follower only has nothing else but the settings.
