@@ -104,7 +104,7 @@ export function Student({ id }: { id: string }) {
         <Week st={st} />
         <p>الفرص الباقية هذا الشهر {num(st.chancesLeft)}، والسلسلة {num(st.streak)} يومًا.</p>
       </section>
-      <StatsCards owner={owner} statsPath={`/api/students/stats?id=${q}`} pagePath={(n) => `/api/students/page?id=${q}&n=${n}`} />
+      <StatsCards follower owner={owner} statsPath={`/api/students/stats?id=${q}`} pagePath={(n) => `/api/students/page?id=${q}&n=${n}`} />
       {s.me && <NoteBox me={s.me} studentId={id} />}
       <StudentLog id={id} timeZone={st.timeZone} />
     </>

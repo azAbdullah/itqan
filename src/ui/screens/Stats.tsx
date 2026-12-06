@@ -15,7 +15,8 @@ export const ownerOf = (me: Me): Owner => ({
 const WEEK_ROWS: [keyof WeekStats, string][] = [['done', 'إتمام'], ['caught_up', 'استدراك'], ['excused', 'بعذر'], ['missed', 'تفريط'], ['pages', 'صفحات محفوظة']];
 const WIRD: Record<PageHistory['days'][number]['wird'], string> = { repeat: 'تكرار الأمس', rabt: 'ربط', review: 'مراجعة' };
 
-function Week({ s }: { s: StatsData }) {
+/** `follower`: a follower reads a student's page, so the streak is «his», not «yours». */
+function Week({ s, follower }: { s: StatsData; follower?: boolean }) {
   return (
     <section class="card" aria-label="آخر ٧ أيام">
       <h2>آخر ٧ أيام</h2>
@@ -23,7 +24,7 @@ function Week({ s }: { s: StatsData }) {
         <thead><tr><th /><th>هذه</th><th>التي قبلها</th></tr></thead>
         <tbody>{WEEK_ROWS.map(([k, label]) => <tr key={k}><th>{label}</th><td>{num(s.week[k])}</td><td>{num(s.prevWeek[k])}</td></tr>)}</tbody>
       </table>
-      <p>سلسلتك الحالية بلا تفريط: {num(s.streak.current)}، وأطولها: {num(s.streak.longest)} (بالأيام).</p>
+      <p>{follower ? 'سلسلته' : 'سلسلتك'} الحالية بلا تفريط: {num(s.streak.current)}، وأطولها: {num(s.streak.longest)} (بالأيام).</p>
     </section>
   );
 }
@@ -129,7 +130,7 @@ function MushafMap({ me, s, path }: { me: Owner; s: StatsData; path: (n: number)
 }
 
 /** Every statistics card, read from `statsPath`; a page's history from `pagePath`. */
-export function StatsCards({ owner, statsPath, pagePath }: { owner: Owner; statsPath: string; pagePath: (n: number) => string }) {
+export function StatsCards({ owner, statsPath, pagePath, follower }: { owner: Owner; statsPath: string; pagePath: (n: number) => string; follower?: boolean }) {
   const { store } = useApp();
   const [s, setS] = useState<StatsData | null | 'failed'>(null);
   useEffect(() => {
@@ -138,7 +139,7 @@ export function StatsCards({ owner, statsPath, pagePath }: { owner: Owner; stats
     return () => { live = false; };
   }, [owner.memorizedUnits, statsPath]);
   return s === null ? <p class="center" role="status">جارٍ التحميل…</p> : s === 'failed' ? <Note tone="bad"><p>تعذّرت قراءة الإحصاءات من الخادم.</p></Note> : <>
-    <Week s={s} />
+    <Week s={s} follower={follower} />
     <Periods me={owner} s={s} />
     <Forecast me={owner} s={s} />
     <MushafMap me={owner} s={s} path={pagePath} />
