@@ -57,7 +57,7 @@ describe('drafts', () => {
     addCount(s, 'a', '2026-01-02', 'hifz:1', 1);
     addCount(s, 'a', '2026-01-02', 'hifz:1', 1);
     toggleCheck(s, 'a', '2026-01-02', 'rabt:1');
-    expect(loadDraft(s, 'a', '2026-01-02')).toEqual({ checks: { 'rabt:1': true }, counts: { 'hifz:1': 2 } });
+    expect(loadDraft(s, 'a', '2026-01-02')).toEqual({ checks: { 'rabt:1': true }, counts: { 'hifz:1': 2 }, at: {} });
     expect(loadDraft(s, 'b', '2026-01-02').counts).toEqual({});
     expect(loadDraft(s, 'a', '2026-01-03').counts).toEqual({});
   });
@@ -69,8 +69,8 @@ describe('drafts', () => {
   });
   it('survive damaged data and report a failed save', () => {
     const s = memoryStore();
-    s.setItem(draftKey('a', 'd'), '{"counts":{"x":-3,"y":1.5,"z":2},"checks":7}');
-    expect(loadDraft(s, 'a', 'd')).toEqual({ checks: {}, counts: { z: 2 } });
+    s.setItem(draftKey('a', 'd'), '{"counts":{"x":-3,"y":1.5,"z":2},"checks":7,"at":{"rabt":-1,"hifz":"x","review":5,"tafsir":9}}');
+    expect(loadDraft(s, 'a', 'd')).toEqual({ checks: {}, counts: { z: 2 }, at: { review: 5 } });
     s.setItem(draftKey('a', 'd'), '{');
     expect(loadDraft(s, 'a', 'd').counts).toEqual({});
     s.setItem = () => { throw new Error('full'); };
@@ -256,5 +256,39 @@ describe('weekly and monthly tables', () => {
     const rows = h('2026-11-25', 10);
     expect(byMonths(rows, 'gregorian', 0).map((m) => m.done)).toEqual([4, 6]);
     expect(byMonths(rows, 'hijri', 0).map((m) => m.done)).toEqual([10]);
+  });
+});
+
+describe('followers', () => {
+  it('a follower only sees the students and the settings, never a setup or a guide', () => {
+    const f = me({ role: 'supervisor', state: 'setup', today: null, name: 'أبو أحمد' });
+    expect(screenFor('ready', f, '', false)).toEqual({ name: 'students' });
+    expect(screenFor('ready', f, '#/log')).toEqual({ name: 'students' });
+    expect(screenFor('ready', f, '#/settings')).toEqual({ name: 'settings' });
+    expect(screenFor('ready', f, '#/students/abc-1')).toEqual({ name: 'student', id: 'abc-1' });
+    expect(screenFor('ready', f, '#/students/a b')).toEqual({ name: 'students' });
+    expect(screenFor('ready', me({ role: 'supervisor', name: '' }), '')).toEqual({ name: 'name' });
+  });
+  it('both: the own wird stays home, and «طلابي» opens the students', () => {
+    const b = me({ role: 'both' });
+    expect(screenFor('ready', b, '')).toEqual({ name: 'today' });
+    expect(screenFor('ready', b, '#/students')).toEqual({ name: 'students' });
+    expect(tabOf({ name: 'student', id: 'x' })).toBe('students');
+  });
+  it('a student never reaches them', () => {
+    expect(screenFor('ready', me(), '#/students')).toEqual({ name: 'today' });
+    expect(screenFor('ready', me(), '#/students/x')).toEqual({ name: 'today' });
+  });
+});
+
+describe('the time of each wird on this device', () => {
+  it('a whole wird marked «تم» keeps the time, unmarked loses it; a page mark keeps none', () => {
+    const kv = memoryStore();
+    toggleCheck(kv, 'a', 'd', 'rabt:5', [], 100);
+    expect(loadDraft(kv, 'a', 'd').at).toEqual({});
+    toggleCheck(kv, 'a', 'd', 'wird:rabt', [], 200);
+    expect(loadDraft(kv, 'a', 'd').at).toEqual({ rabt: 200 });
+    toggleCheck(kv, 'a', 'd', 'wird:rabt', [], 300);
+    expect(loadDraft(kv, 'a', 'd').at).toEqual({});
   });
 });

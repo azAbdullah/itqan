@@ -23,7 +23,9 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/admin/supervise', { studentId: 'x', supervisorId: 'y', action: 'link', reason: 'r' }],
   ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
 ];
-const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export', '/api/excuses', '/api/stats', '/api/page?n=1'];
+const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export', '/api/excuses', '/api/stats', '/api/page?n=1', '/api/students'];
+/** A follower's reads of one student: 404 unless linked, tested in supervision.test.ts. */
+const STUDENT_READS = ['/api/students/log?id=x', '/api/students/stats?id=x', '/api/students/page?id=x&n=1'];
 const TABLES = ['users', 'plan_state', 'configs', 'days', 'memorized', 'events', 'idempotency', 'excuses'];
 
 async function ready() {
@@ -38,7 +40,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 describe('the lists above cover every route', () => {
   it('tests every endpoint', () => {
-    expect([...WRITES.map(([m, p]) => `${m} ${p}`), ...READS.map((p) => `GET ${p.split('?')[0]}`), 'GET /api/admin/overview'].sort())
+    expect([...WRITES.map(([m, p]) => `${m} ${p}`), ...[...READS, ...STUDENT_READS].map((p) => `GET ${p.split('?')[0]}`), 'GET /api/admin/overview'].sort())
       .toEqual(ENDPOINTS.map((e) => `${e.method} ${e.path}`).sort());
   });
 });
@@ -49,7 +51,7 @@ describe('session', () => {
     const before = dump(w);
     const attempt = async (cookie: string) => {
       const c = Object.assign(Object.create(Object.getPrototypeOf(u)), u, { cookie }) as Client;
-      for (const p of READS) expect((await c.get(p)).body).toEqual({ error: 'unauthenticated' });
+      for (const p of [...READS, ...STUDENT_READS]) expect((await c.get(p)).body).toEqual({ error: 'unauthenticated' });
       for (const [m, p, b] of WRITES) expect((await c.call(m, p, b)).body).toEqual({ error: 'unauthenticated' });
     };
     await attempt('');

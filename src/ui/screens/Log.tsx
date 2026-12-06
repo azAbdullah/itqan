@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { WirdKind } from '../../domain/verdict';
 import type { LegacyRow, LogDay, LogVerdict } from '../../shared/api';
 import { Button, Field, Note, Title, useApp, Verdict } from '../components';
-import { amount, asItems, dateTime, dayName, formatRanges, groupPages, num, pageLabel, parseNum, time } from '../lib/format';
+import { amount, asItems, dateTime, dayName, formatRanges, groupPages, num, pageLabel, parseNum, time, timeIn } from '../lib/format';
 import { call } from '../lib/http';
 import { appendDays, filterLog, parseLog } from '../lib/log';
 import { validPage } from '../lib/setup';
@@ -15,7 +15,8 @@ export interface LogState {
   more: () => Promise<void>; reload: () => Promise<void>;
 }
 
-export function useLog(user: string, version: string): LogState {
+/** `path` is the account's own log, or a student's for a follower (it ends with `?id=…`). */
+export function useLog(user: string, version: string, path = '/api/log'): LogState {
   const { store } = useApp();
   const key = `${user}|${version}`;
   const empty = { key, days: [] as LogDay[], next: null as string | null, started: false, loading: false, failed: false };
@@ -29,7 +30,8 @@ export function useLog(user: string, version: string): LogState {
   const load = async (before: string | null, base: LogDay[]) => {
     const id = ++run.current;
     setSt({ ...empty, days: base, next: before, started: true, loading: true });
-    const reply = await call(store.deps.fetch, { method: 'GET', path: before ? `/api/log?before=${encodeURIComponent(before)}` : '/api/log' });
+    const join = path.includes('?') ? '&' : '?';
+    const reply = await call(store.deps.fetch, { method: 'GET', path: before ? `${path}${join}before=${encodeURIComponent(before)}` : path });
     if (id !== run.current || latest.current !== key) return;
     if (reply.kind === 'refused' && reply.code === 'unauthenticated') { void store.refresh(); return; }
     const page = reply.kind === 'ok' ? parseLog(reply.data) : null;
@@ -87,15 +89,26 @@ function LegacyCard({ r }: { r: LegacyRow }) {
   );
 }
 
-function DayCard({ d }: { d: LogDay }) {
+/** «الحفظ ٨:١٠، تكرار الأمس ٨:٣٠…» from the times the phone reported, or null when there are none. */
+function wirdTimes(d: LogDay, timeZone: string | null, whose: string): string | null {
+  const parts = (['hifz', 'repeat', 'rabt', 'review'] as const).filter((k) => d.reportedAt?.[k] !== undefined)
+    .map((k) => `${WIRD_NAME[k]} ${timeZone ? timeIn(d.reportedAt![k]!, timeZone) : time(d.reportedAt![k]!)}`);
+  return parts.length ? `${parts.join('، ')} (${whose})` : null;
+}
+
+/** `open` false for a student's day seen by a follower: no detail screen, times in the student's city. */
+export function DayCard({ d, open = true, timeZone = null }: { d: LogDay; open?: boolean; timeZone?: string | null }) {
+  const times = wirdTimes(d, timeZone, open ? 'حسب جهازك' : 'حسب جهاز الطالب');
   const text = (u: number[]) => (u.length ? formatRanges(asItems(u)).text : null);
+  const Box = open ? 'a' : 'div';
   return (
     <li>
-      <a class={`card day l-${d.verdict}`} href={`#/log/${d.day}`}>
+      <Box class={`card day l-${d.verdict}`} href={open ? `#/log/${d.day}` : undefined}>
         <div class="day-head"><span class="day-name">{dayName(d.day)}</span><Verdict verdict={d.verdict} cancelled={d.cancelledMiss} late={d.lateExcuse} /></div>
         <Cells hifz={text(d.hifz)} repeat={text(d.repeat)} rabt={text(d.rabt)} review={d.review.length ? formatRanges(d.review).text : null} />
-        <span class="hint">{[d.completedAt !== null && `الإتمام ${time(d.completedAt)}`, d.excuseAt !== null && (d.excuseReason ? `العذر: ${d.excuseReason}` : 'عذر عن الحفظ'), d.hifzTarget === 30 && 'حفظ قديم ضعيف (٣٠)', d.hifzKinds && d.hifzKinds.some((k) => k !== 'new') && kindsText(d.hifzKinds), d.isRepeat && 'إعادة', 'اضغط للتفاصيل'].filter(Boolean).join('، ')}</span>
-      </a>
+        {times && <span class="hint">{times}</span>}
+        <span class="hint">{[d.completedAt !== null && `الإتمام ${time(d.completedAt)}`, d.excuseAt !== null && (d.excuseReason ? `العذر: ${d.excuseReason}` : 'عذر عن الحفظ'), d.hifzTarget === 30 && 'حفظ قديم ضعيف (٣٠)', d.hifzKinds && d.hifzKinds.some((k) => k !== 'new') && kindsText(d.hifzKinds), d.isRepeat && 'إعادة', open && 'اضغط للتفاصيل'].filter(Boolean).join('، ')}</span>
+      </Box>
     </li>
   );
 }

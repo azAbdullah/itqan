@@ -16,7 +16,7 @@ export type Write =
   | { type: 'done'; day: Day; wird: WirdKind }
   | { type: 'excuse'; day: Day; reason: string }
   | { type: 'complete'; day: Day }
-  | { type: 'finish'; day: Day; hifz: boolean; target: HifzTarget | HifzKind[] | null; hifzOn?: HifzOn }
+  | { type: 'finish'; day: Day; hifz: boolean; target: HifzTarget | HifzKind[] | null; hifzOn?: HifzOn; times?: Partial<Record<WirdKind, number>> }
   | { type: 'excuses'; from: Day; to: Day; kind: ExcuseKind; details: string }
   | { type: 'endExcuse'; id: string }
   | { type: 'undo'; day: Day }
@@ -60,7 +60,10 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'done': return post('/api/done', { day: w.day, wird: w.wird });
     case 'excuse': return post('/api/excuse', { day: w.day, reason: w.reason });
     case 'complete': return post('/api/complete', { day: w.day });
-    case 'finish': return post('/api/finish', { day: w.day, hifz: w.hifz, target: w.target, ...(w.hifzOn ? { hifzOn: w.hifzOn } : {}) });
+    case 'finish': return post('/api/finish', {
+      day: w.day, hifz: w.hifz, target: w.target, ...(w.hifzOn ? { hifzOn: w.hifzOn } : {}),
+      ...(w.times && Object.keys(w.times).length ? { times: w.times } : {}),
+    });
     case 'excuses': return post('/api/excuses', { from: w.from, to: w.to, kind: w.kind, details: w.details });
     case 'undo': return post('/api/undo', { day: w.day });
     case 'endExcuse': return post('/api/excuses/end', { id: w.id });

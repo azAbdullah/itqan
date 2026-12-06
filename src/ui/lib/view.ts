@@ -94,14 +94,16 @@ export function byMonths(history: Stats['history'], kind: 'hijri' | 'gregorian',
 export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
   (4 - Math.min(4, Math.max(0, chancesLeft))) as 0 | 1 | 2 | 3 | 4;
 
-export type Tab = 'today' | 'log' | 'amount' | 'more';
+export type Tab = 'today' | 'log' | 'amount' | 'students' | 'more';
 export type Phase = 'loading' | 'signin' | 'error' | 'ready';
 export type Screen =
   | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' | 'stats' | 'guide' | 'recordings' }
-  | { name: 'day'; day: string };
+  | { name: 'day'; day: string }
+  | { name: 'students' }
+  | { name: 'student'; id: string };
 
 export const tabOf = (s: Screen): Tab | null =>
-  s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' || s.name === 'admin' || s.name === 'recordings' ? 'more' : s.name === 'amount' ? 'amount'
+  s.name === 'students' || s.name === 'student' ? 'students' : s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' || s.name === 'admin' || s.name === 'recordings' ? 'more' : s.name === 'amount' ? 'amount'
     : s.name === 'today' || s.name === 'excuses' || s.name === 'stats' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
 
 export function screenFor(phase: Phase, me: Me | null, hash: string, guideSeen = true): Screen {
@@ -109,10 +111,17 @@ export function screenFor(phase: Phase, me: Me | null, hash: string, guideSeen =
   if (!me) return { name: 'loading' };
   // Nothing opens before the user writes a name; Google's is never taken.
   if (me.name === '' && me.state !== 'revoked') return { name: 'name' };
-  // A new account reads how it works once, after its name and before the setup.
-  if ((me.state === 'setup' && !guideSeen) || hash === '#/guide') return { name: 'guide' };
+  // A new account reads how it works once, after its name and before the setup; a follower only has no wird to read about.
+  if ((me.state === 'setup' && !guideSeen && me.role !== 'supervisor') || hash === '#/guide') return { name: 'guide' };
   // Hiding it is not protection: the server refuses everyone else.
   if (hash === '#/admin' && me.isAdmin) return { name: 'admin' };
+  // Followers: the students' screens. A follower only has nothing else but the settings.
+  if (me.role !== 'student' && me.state !== 'revoked') {
+    const student = /^#\/students\/([\w-]{1,64})$/.exec(hash)?.[1];
+    if (student) return { name: 'student', id: student };
+    if (hash === '#/students' || (me.role === 'supervisor' && hash !== '#/settings' && hash !== '#/guide')) return { name: 'students' };
+    if (me.role === 'supervisor') return { name: hash === '#/guide' ? 'guide' : 'settings' };
+  }
   // Setup and revoked accounts have nothing else to open.
   if (me.state === 'setup' || me.state === 'revoked') return { name: me.state };
   const day = /^#\/log\/(\d{4}-\d{2}-\d{2})$/.exec(hash)?.[1];

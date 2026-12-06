@@ -128,3 +128,71 @@ describe('the database keeps the history', () => {
     expect(() => w.sql(`INSERT INTO supervision (student_id, supervisor_id, by, status, created_at) VALUES (?, ?, 'student', 'pending', 2)`, omar.id, abu.id)).toThrow();
   });
 });
+
+describe('what a follower reads', () => {
+  async function linked() {
+    const t = await three();
+    await t.role(t.abu, 'supervisor');
+    await t.link(t.omar, t.abu);
+    return t;
+  }
+  const D = '2026-12-02';
+
+  it('lists the students it follows, with the recent days and the standing', async () => {
+    const { omar, abu, boss } = await linked();
+    await omar.post('/api/name', { name: 'عمر' });
+    await omar.finish();
+    const list = (await abu.get('/api/students')).body.students;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: omar.id, name: 'عمر', timeZone: 'Africa/Cairo', chancesLeft: 4, suspended: false, streak: 1 });
+    expect(list[0].days.map((d: { day: string; verdict: string | null }) => [d.day, d.verdict])).toEqual([[D, 'done']]);
+    expect((await omar.get('/api/students')).body).toEqual({ students: [] }); // a student follows nobody
+    expect((await boss.get('/api/students')).body).toEqual({ students: [] });
+  });
+
+  it('reads the log, stats and pages of a linked student only', async () => {
+    const { w, omar, abu, boss, link } = await linked();
+    await omar.finish();
+    for (const p of [`/api/students/log?id=${omar.id}`, `/api/students/stats?id=${omar.id}`, `/api/students/page?id=${omar.id}&n=1`]) {
+      expect((await abu.get(p)).status).toBe(200);
+      expect((await boss.get(p)).body).toEqual({ error: 'not_found' }); // even the admin, without a link
+      expect((await abu.get(p.replace(omar.id, boss.id))).body).toEqual({ error: 'not_found' });
+      expect((await abu.get(p.replace(omar.id, 'nobody'))).body).toEqual({ error: 'not_found' });
+      expect((await abu.get(p.replace(`id=${omar.id}`, `id=${omar.id}&id=${omar.id}`))).body).toEqual({ error: 'not_found' });
+      expect((await abu.get(p.replace(`id=${omar.id}`, `userId=${omar.id}`))).status).toBe(400);
+    }
+    expect((await abu.get(`/api/students/log?id=${omar.id}`)).body.days).toHaveLength(1);
+    await link(omar, abu, 'unlink');
+    expect((await abu.get(`/api/students/log?id=${omar.id}`)).body).toEqual({ error: 'not_found' });
+    w.now += 1;
+  });
+
+  it('sees the kind of an excuse, and its written reason only when the student shares it', async () => {
+    const { w, omar, abu } = await linked();
+    await omar.post('/api/excuse', { day: D, reason: 'زيارة أهلي' });
+    await omar.post('/api/complete', { day: await omar.doAll(false) });
+    const reason = async () => (await abu.get(`/api/students/log?id=${omar.id}`)).body.days[0].excuseReason;
+    expect(await reason()).toBeNull();
+    expect((await omar.get('/api/log')).body.days[0].excuseReason).toBe('زيارة أهلي');
+    w.sql('UPDATE plan_state SET share_reasons = 1 WHERE user_id = ?', omar.id);
+    expect(await reason()).toBe('زيارة أهلي');
+  });
+
+  it('keeps only the kind of a range excuse', async () => {
+    const { kindOnly } = await import('./supervision');
+    expect(kindOnly('مرض: حمى شديدة')).toBe('مرض');
+    expect(kindOnly('سفر: إلى عمّان')).toBe('سفر');
+    expect(kindOnly('مرضى كثير')).toBeNull();
+    expect(kindOnly(null)).toBeNull();
+  });
+
+  it('changes nothing of the student by reading', async () => {
+    const { w, omar, abu } = await linked();
+    await omar.finish();
+    const before = w.sql('SELECT * FROM plan_state WHERE user_id = ?', omar.id);
+    await abu.get('/api/students');
+    await abu.get(`/api/students/log?id=${omar.id}`);
+    await abu.get(`/api/students/stats?id=${omar.id}`);
+    expect(w.sql('SELECT * FROM plan_state WHERE user_id = ?', omar.id)).toEqual(before);
+  });
+});

@@ -8,7 +8,7 @@ import * as admin from './admin';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
 import { HttpError, json, sha256, type Deps, type Env } from './env';
-import { pageHistory, stats } from './stats';
+import { pageHistory, pageOf, stats, statsOf } from './stats';
 import { isRetryable, parseDay, toExcuse, UserState, type DayRecord, type ExcuseRecord } from './state';
 import * as supervision from './supervision';
 
@@ -77,11 +77,11 @@ export const ENDPOINTS: Endpoint[] = [
     action: (s, b, now) => s.complete(parseDayField(b.day), now),
   },
   {
-    method: 'POST', path: '/api/finish', states: ['active'], fields: ['day', 'hifz', 'target'], optional: ['hifzOn'], keyed: true,
+    method: 'POST', path: '/api/finish', states: ['active'], fields: ['day', 'hifz', 'target'], optional: ['hifzOn', 'times'], keyed: true,
     action: (s, b, now) => {
       if (typeof b.hifz !== 'boolean') throw new HttpError('bad_request');
       if (b.hifzOn !== undefined && b.hifzOn !== 'yesterday' && b.hifzOn !== 'today') throw new HttpError('bad_request');
-      return s.finish(parseDayField(b.day), b.hifz, parseTarget(b.target), now, b.hifzOn ?? 'today');
+      return s.finish(parseDayField(b.day), b.hifz, parseTarget(b.target), now, b.hifzOn ?? 'today', parseTimes(b.times));
     },
   },
   {
@@ -130,6 +130,11 @@ export const ENDPOINTS: Endpoint[] = [
     method: 'POST', path: '/api/pledge', states: ['suspended', 'awaiting_approval'], fields: ['version'], keyed: true,
     action: (s, b, now) => s.pledge(integer(b.version, 1, 1e9), now),
   },
+  // A follower's reads: each passes the guard first, with the student named by `id`.
+  { method: 'GET', path: '/api/students', states: READERS, handle: supervision.students },
+  { method: 'GET', path: '/api/students/log', states: READERS, query: ['id', 'before'], handle: studentLog },
+  { method: 'GET', path: '/api/students/stats', states: READERS, query: ['id'], handle: studentStats },
+  { method: 'GET', path: '/api/students/page', states: READERS, query: ['id', 'n'], handle: studentPage },
   { method: 'GET', path: '/api/admin/overview', states: EVERYONE, admin: true, handle: admin.overview },
   { method: 'POST', path: '/api/admin/invite', states: EVERYONE, admin: true, keyed: true, fields: ['email', 'action', 'reason'], handle: admin.invite },
   { method: 'POST', path: '/api/admin/user', states: EVERYONE, admin: true, keyed: true, fields: ['userId', 'action', 'reason'], handle: admin.user },
@@ -250,6 +255,14 @@ function parseTarget(value: unknown): HifzTarget | HifzKind[] | null {
   return value;
 }
 
+/** When the device saw each wird marked «تم»: a whole number of ms per wird, any of the four. */
+function parseTimes(value: unknown): Partial<Record<WirdKind, number>> {
+  if (value === undefined) return {};
+  const t = exactFields(value, [], WIRDS);
+  for (const v of Object.values(t)) integer(v, 1, 9e15);
+  return t as Partial<Record<WirdKind, number>>;
+}
+
 function parseReason(value: unknown, max = 300): string {
   if (typeof value !== 'string') throw new HttpError('bad_request');
   if (value.includes(' ')) throw new HttpError('bad_request'); // SQLite's length() stops there
@@ -303,6 +316,22 @@ function parsePrior(value: unknown): Unit[] {
 
 // --- reading ---
 
+/** The one student named in the query, if this account follows them; else 404. */
+function studentOf(env: Env, auth: Authorized, url: URL): Promise<string> {
+  const ids = url.searchParams.getAll('id');
+  return supervision.requireSupervises(env, auth.session.user, ids.length === 1 ? ids[0] : null);
+}
+async function studentLog(env: Env, auth: Authorized, url: URL): Promise<Response> {
+  const id = await studentOf(env, auth, url);
+  return logOf(env, id, url, await supervision.sharesReasons(env, id) ? (r) => r : supervision.kindOnly);
+}
+async function studentStats(env: Env, auth: Authorized, url: URL): Promise<Response> {
+  return statsOf(env, await studentOf(env, auth, url));
+}
+async function studentPage(env: Env, auth: Authorized, url: URL): Promise<Response> {
+  return pageOf(env, await studentOf(env, auth, url), url);
+}
+
 async function legacy(env: Env, { session }: Authorized): Promise<Response> {
   const { results } = await env.DB.prepare('SELECT data FROM legacy WHERE user_id = ? ORDER BY day DESC').bind(session.user.id).all<{ data: string }>();
   return json(`{"rows":[${results.map((r) => r.data).join(',')}]}`);
@@ -314,22 +343,25 @@ async function excuses(env: Env, { session }: Authorized): Promise<Response> {
   return json({ excuses: results.map(toExcuse) });
 }
 
-async function log(env: Env, { session }: Authorized, url: URL): Promise<Response> {
+function log(env: Env, { session }: Authorized, url: URL): Promise<Response> { return logOf(env, session.user.id, url, (r) => r); }
+
+/** One page of closed days; a follower gets them through `reason`, which may hide what the student keeps to himself. */
+export async function logOf(env: Env, id: string, url: URL, reason: (text: string | null) => string | null): Promise<Response> {
   const raw = url.searchParams.getAll('before');
   if (raw.length > 1) throw new HttpError('bad_request');
   const before = raw.length ? parseDayField(raw[0]) : '9999-12-31';
   const [days, cancelled] = await env.DB.batch<DayRecord>([
     env.DB.prepare('SELECT * FROM days WHERE user_id = ? AND verdict IS NOT NULL AND day < ? ORDER BY day DESC LIMIT ?')
-      .bind(session.user.id, before, LOG_PAGE + 1),
+      .bind(id, before, LOG_PAGE + 1),
     env.DB.prepare(`SELECT day FROM events INDEXED BY events_standing WHERE user_id = ? AND kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled')
-        AND kind = 'miss_cancelled'`).bind(session.user.id),
+        AND kind = 'miss_cancelled'`).bind(id),
   ]);
   const gone = new Set(cancelled!.results.map((r) => r.day));
   const page: LogDay[] = days!.results.slice(0, LOG_PAGE).map((r) => {
     const d = parseDay(r);
     return {
       day: d.day, verdict: d.verdict as LogVerdict, cancelledMiss: d.verdict === 'missed' && gone.has(d.day),
-      isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, excuseAt: d.excuseAt, excuseReason: d.excuseReason, completedAt: d.completedAt,
+      isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, reportedAt: d.reportedAt ?? {}, excuseAt: d.excuseAt, excuseReason: reason(d.excuseReason), completedAt: d.completedAt,
       hifzTarget: d.hifzTarget, hifzKinds: d.hifzKinds, lateExcuse: lateExcuse(d.verdict, d.completedAt, d.bounds?.fajr),
     };
   });
@@ -349,7 +381,7 @@ async function exportAll(env: Env, { session }: Authorized, _url: URL, now: numb
     ['days', list('SELECT *, day AS cursor FROM days WHERE user_id = ?1 AND day > ?2 ORDER BY day LIMIT ?3',
       `'day', day, 'start', start_at, 'fajr', fajr_at, 'dhuhr', dhuhr_at, 'isRepeat', is_repeat, 'assignment', json(assignment),
        'doneAt', json(done_at), 'excuseAt', excuse_at, 'excuseReason', excuse_reason, 'completedAt', completed_at, 'verdict', verdict, 'closedAt', closed_at,
-       'hifzTarget', hifz_target, 'hifzKinds', json(hifz_kinds)`)],
+       'hifzTarget', hifz_target, 'hifzKinds', json(hifz_kinds), 'reportedAt', json(reported_at)`)],
     ['excuses', list('SELECT *, id AS cursor FROM excuses WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3',
       `'id', id, 'from', from_day, 'to', to_day, 'last', last_day, 'kind', kind, 'details', details, 'createdAt', created_at, 'endedAt', ended_at`)],
     ['events', list('SELECT *, id AS cursor FROM events WHERE user_id = ?1 AND id > CAST(?2 AS INTEGER) ORDER BY id LIMIT ?3 * 5',

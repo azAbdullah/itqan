@@ -34,8 +34,10 @@ export function streaks(rows: VerdictRow[]): { current: number; longest: number 
   return { current: run, longest };
 }
 
-export async function stats(env: Env, { session }: Authorized): Promise<Response> {
-  const id = session.user.id;
+export const stats = (env: Env, { session }: Authorized): Promise<Response> => statsOf(env, session.user.id);
+
+/** The statistics of one account: its own, or a student's for a follower the guard let through. */
+export async function statsOf(env: Env, id: string): Promise<Response> {
   const [days, legacy, memorized] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare('SELECT day, verdict FROM days WHERE user_id = ? AND verdict IS NOT NULL ORDER BY day').bind(id),
     env.DB.prepare(`SELECT day, json_extract(data, '$.status') AS verdict FROM legacy WHERE user_id = ? ORDER BY day`).bind(id),
@@ -63,10 +65,13 @@ export async function stats(env: Env, { session }: Authorized): Promise<Response
 }
 
 /** Where one page appeared: memorized when and how, and the days it was in each wird. Last 400 days. */
-export async function pageHistory(env: Env, { session }: Authorized, url: URL): Promise<Response> {
-  const n = Number(url.searchParams.get('n'));
+export const pageHistory = (env: Env, { session }: Authorized, url: URL): Promise<Response> => pageOf(env, session.user.id, url);
+
+export async function pageOf(env: Env, id: string, url: URL): Promise<Response> {
+  const raw = url.searchParams.getAll('n');
+  const n = raw.length === 1 ? Number(raw[0]) : NaN;
   if (!Number.isInteger(n) || n < 1 || n > UNITS / 2) throw new HttpError('bad_request');
-  const id = session.user.id, a = n * 2 - 1, b = n * 2;
+  const a = n * 2 - 1, b = n * 2;
   const [mem, found] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare('SELECT unit, on_day, strong FROM memorized WHERE user_id = ? AND unit IN (?, ?)').bind(id, a, b),
     // SQLite filters the lists, so the Worker parses no assignment.

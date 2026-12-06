@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import type { Me } from '../shared/api';
 import { Banners, Dialog, Icon, useApp, type IconName } from './components';
 import { chooseTheme, currentTheme } from './lib/theme';
 import { userId } from './lib/storage';
@@ -13,13 +14,19 @@ import { Stats } from './screens/Stats';
 import { Recordings } from './screens/Recorder';
 import { Guide, GUIDE_KEY } from './screens/Guide';
 import { Setup } from './screens/Setup';
+import { Student, Students } from './screens/Students';
 import { Today } from './screens/Today';
 
 const TABS: { tab: Tab; href: string; label: string; icon: IconName }[] = [
   { tab: 'amount', href: '#/amount', label: 'تغيير المقدار', icon: 'shuffle' },
   { tab: 'today', href: '#/', label: 'الرئيسية', icon: 'home' },
   { tab: 'log', href: '#/log', label: 'السجل', icon: 'log' },
+  { tab: 'students', href: '#/students', label: 'طلابي', icon: 'user' },
 ];
+/** A student sees no «طلابي»; a follower only sees nothing but it. */
+const tabsFor = (me: Me | null) => TABS.filter((t) =>
+  me?.role === 'supervisor' ? t.tab === 'students'
+    : (t.tab !== 'amount' || me?.state === 'active') && (t.tab !== 'students' || me?.role === 'both'));
 
 function useHash(): string {
   const [hash, setHash] = useState(location.hash);
@@ -32,7 +39,7 @@ function useHash(): string {
 }
 
 const HEADING: Partial<Record<string, string>> = {
-  today: 'الرئيسية', log: 'السجل', day: 'السجل', settings: 'الإعدادات', admin: 'الأدمن', amount: 'تغيير المقدار', excuses: 'أعذار وأيام التوقف',
+  today: 'الرئيسية', log: 'السجل', day: 'السجل', settings: 'الإعدادات', students: 'طلابي', student: 'طلابي', admin: 'الأدمن', amount: 'تغيير المقدار', excuses: 'أعذار وأيام التوقف',
 };
 
 function TopBar({ name, inner }: { name: string; inner: boolean }) {
@@ -102,6 +109,8 @@ export function App() {
       case 'recordings': return <Recordings />;
       case 'guide': return <Guide first={hash !== '#/guide'} onDone={() => setGuideSeen(true)} />;
       case 'settings': return <Settings me={me!} />;
+      case 'students': return <Students />;
+      case 'student': return <Student key={screen.id} id={screen.id} />;
       case 'revoked': return <Revoked me={me!} />;
       default: return <Suspended me={me!} />;
     }
@@ -109,14 +118,14 @@ export function App() {
   return (
     <>
       {tab && <a class="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>تخطَّ إلى المحتوى</a>}
-      {tab && <TopBar key={screen.name} name={screen.name} inner={['settings', 'admin', 'excuses', 'day'].includes(screen.name)} />}
+      {tab && <TopBar key={screen.name} name={screen.name} inner={['settings', 'admin', 'excuses', 'day', 'student'].includes(screen.name)} />}
       <main id="main" tabIndex={-1} class={tab ? 'with-nav' : ''}>
         {me && <Banners />}
         <div class="screen" key={screen.name === 'day' ? `day:${screen.day}` : screen.name}>{body()}</div>
       </main>
       {tab && (
         <nav class="tabs" aria-label="الأقسام">
-          {TABS.filter((t) => t.tab !== 'amount' || me?.state === 'active').map((t) => <a key={t.tab} href={t.href} aria-current={t.tab === tab ? 'page' : undefined}><Icon name={t.icon} /><span>{t.label}</span></a>)}
+          {tabsFor(me).map((t) => <a key={t.tab} href={t.href} aria-current={t.tab === tab ? 'page' : undefined}><Icon name={t.icon} /><span>{t.label}</span></a>)}
           <button type="button" aria-current={tab === 'more' ? 'page' : undefined} aria-haspopup="dialog" onClick={() => setMore(true)}><Icon name="grid" /><span>المزيد</span></button>
         </nav>
       )}

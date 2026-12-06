@@ -12,7 +12,7 @@ import { addCount, draftKey, HIFZ_STEPS, KIND_TARGET, keepHifzPages, kindKey, ki
 import { KIND_NAME, kindsText } from '../lib/view';
 import { amount, asItems, cityDate, cityTime, dateTime, dayName, duration, formatRanges, groupPages, hijriDate, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
-import { missLevel, todayView, WIRD_NAME } from '../lib/view';
+import { missLevel, todayView, WIRD_NAME, WIRD_ORDER } from '../lib/view';
 import { leftText, shownName } from './FocusCard';
 
 /** Asks the server at the boundary; this clock only decides when to ask. */
@@ -48,7 +48,7 @@ function Countdown({ label, at }: { label: string; at: number }) {
 
 /** `hifz` is the day's new pages: marks of theirs outlive a missed day. */
 function useDraft(me: Me, day: string, hifz: number[]) {
-  const { store } = useApp();
+  const { store, s } = useApp();
   const user = userId(me), kv = store.deps.local;
   const [draft, setDraft] = useState<Draft>(() => loadDraft(kv, user, day));
   const [saved, setSaved] = useState(true);
@@ -67,7 +67,7 @@ function useDraft(me: Me, day: string, hifz: number[]) {
   }, [kv, user, day, sig]);
   return {
     draft, saved,
-    toggle: (key: string) => keep(toggleCheck(kv, user, day, key, hifz)),
+    toggle: (key: string) => keep(toggleCheck(kv, user, day, key, hifz, Date.now() + s.offset)),
     count: (key: string, by: 1 | -1): Draft => { const r = addCount(kv, user, day, key, by, hifz); keep(r); return r.draft; },
   };
 }
@@ -336,7 +336,10 @@ function Complete({ today, remaining, stepsLeft, ready, d }: { today: TodayData;
   const [asking, setAsking] = useState(false);
   const finish = (hifzOn?: HifzOn) => {
     setAsking(false);
-    void store.write({ type: 'finish', day: today.day, hifz, target: hifz ? kindsOf(d.draft, today.hifz) : null, ...(hifzOn ? { hifzOn } : {}) });
+    // Only the wirds still marked «تم» on this device, of the day's own lists.
+    const times = Object.fromEntries(WIRD_ORDER.filter((k) => d.draft.at?.[k] !== undefined && d.draft.checks[wirdKey(k)] && today[k].length)
+      .map((k) => [k, d.draft.at![k]!]));
+    void store.write({ type: 'finish', day: today.day, hifz, target: hifz ? kindsOf(d.draft, today.hifz) : null, ...(hifzOn ? { hifzOn } : {}), times });
   };
   // Catching up with hifz: ask when it was memorized, which decides the day of its repeat.
   const catchingUp = today.isGrace || Date.now() + s.offset >= today.fajr;

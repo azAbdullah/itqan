@@ -12,6 +12,9 @@ import { HttpError } from './env';
 /** Days added by one request or cron run, so that a long absence cannot use up its CPU time. */
 const MAX_STEPS = 60;
 
+/** How far ahead of the server a phone's reported time may be. */
+const CLOCK_SLACK_MS = 2 * 60_000;
+
 export interface DayRow {
   day: Day;
   bounds: Bounds | null;
@@ -25,12 +28,14 @@ export interface DayRow {
   closedAt: number | null;
   hifzTarget: HifzTarget | null;
   hifzKinds: HifzKind[] | null;
+  /** When the student's device saw each wird marked «تم»; reported, not the server's clock. */
+  reportedAt?: Partial<Record<WirdKind, number>>;
 }
 
 export interface DayRecord {
   day: Day; start_at: number | null; fajr_at: number | null; dhuhr_at: number | null; is_repeat: number;
   assignment: string; done_at: string; excuse_at: number | null; excuse_reason: string | null; completed_at: number | null;
-  verdict: LogVerdict | null; closed_at: number | null; hifz_target: HifzTarget | null; hifz_kinds: string | null;
+  verdict: LogVerdict | null; closed_at: number | null; hifz_target: HifzTarget | null; hifz_kinds: string | null; reported_at?: string;
 }
 export interface ExcuseRecord {
   id: string; from_day: Day; to_day: Day; last_day: Day; kind: ExcuseKind; details: string; ended_at: number | null;
@@ -56,7 +61,7 @@ export interface Remembered { request_hash: string; status: number; response: st
 export const toExcuse = (r: ExcuseRecord): Excuse => ({
   id: r.id, from: r.from_day, to: r.to_day, last: r.last_day, kind: r.kind, details: r.details, endedAt: r.ended_at,
 });
-const EXCUSE_NAME: Record<ExcuseKind, string> = { illness: 'مرض', travel: 'سفر', exams: 'اختبارات', other: 'أخرى' };
+export const EXCUSE_NAME: Record<ExcuseKind, string> = { illness: 'مرض', travel: 'سفر', exams: 'اختبارات', other: 'أخرى' };
 const reasonOf = (e: Excuse): string => `${EXCUSE_NAME[e.kind]}: ${e.details}`;
 
 const months = new Map<string, string>();
@@ -86,6 +91,7 @@ export function parseDay(r: DayRecord): DayRow {
       : { start: r.start_at, fajr: r.fajr_at, dhuhr: r.dhuhr_at },
     excuseAt: r.excuse_at, excuseReason: r.excuse_reason, completedAt: r.completed_at, verdict: r.verdict, closedAt: r.closed_at,
     hifzTarget: r.hifz_target, hifzKinds: r.hifz_kinds === null || r.hifz_kinds === undefined ? null : JSON.parse(r.hifz_kinds) as HifzKind[],
+    reportedAt: r.reported_at ? JSON.parse(r.reported_at) as Partial<Record<WirdKind, number>> : {},
   };
 }
 
@@ -571,8 +577,16 @@ export class UserState {
    * hifzOn 'yesterday' (only when catching up, with hifz): the student memorized on the day itself
    * and only pressed later, so the pages are dated that day and repeat on the catch-up day.
    */
-  async finish(day: Day, hifz: boolean, target: HifzTarget | HifzKind[] | null, now: number, hifzOn: HifzOn = 'today'): Promise<void> {
+  async finish(day: Day, hifz: boolean, target: HifzTarget | HifzKind[] | null, now: number, hifzOn: HifzOn = 'today',
+    times: Partial<Record<WirdKind, number>> = {}): Promise<void> {
     const row = this.openRow(day);
+    // Each time inside the day so far, and only for a wird the day has. A phone a little ahead of
+    // the server (its clock is corrected, not exact) is brought back to now rather than refused.
+    for (const [k, t] of Object.entries(times) as [WirdKind, number][]) {
+      const list = k === 'review' ? row.assignment.review : row.assignment[k];
+      if (!list.length || t < row.bounds!.start || t > now + CLOCK_SLACK_MS) throw new HttpError('bad_request');
+      times[k] = Math.min(t, now);
+    }
     const left = required(row.assignment).filter((k) => row.doneAt[k] === undefined);
     const withHifz = hifz && left.includes('hifz');
     if (hifz !== withHifz || (target !== null) !== withHifz) throw new HttpError('bad_request');
@@ -590,6 +604,7 @@ export class UserState {
     if (withHifz && Array.isArray(target)) row.hifzKinds = target;
     else if (withHifz) row.hifzTarget = target as HifzTarget;
     undo.units = this.newMemorized.slice(before).map((m) => m.unit);
+    row.reportedAt = times;
     this.complete(day, now, undo, withHifz && catchingUp ? { hifzOn } : {});
   }
 
@@ -625,6 +640,7 @@ export class UserState {
     // Only what complete itself recorded; an older page may have recorded some wirds before it.
     row.doneAt = Object.fromEntries(Object.entries(row.doneAt).filter(([, at]) => at !== row.completedAt)) as DayRow['doneAt'];
     row.completedAt = null;
+    row.reportedAt = {};
     row.hifzTarget = null;
     row.hifzKinds = null;
     row.verdict = null;
@@ -839,9 +855,9 @@ export class UserState {
     const row = this.changedDay;
     if (row) {
       batch.push(q(`UPDATE days SET assignment = ?, done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?, hifz_target = ?,
-          hifz_kinds = ? WHERE user_id = ? AND day = ?`,
+          hifz_kinds = ?, reported_at = ? WHERE user_id = ? AND day = ?`,
         JSON.stringify(row.assignment), JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, row.hifzTarget,
-        row.hifzKinds === null ? null : JSON.stringify(row.hifzKinds), id, row.day));
+        row.hifzKinds === null ? null : JSON.stringify(row.hifzKinds), JSON.stringify(row.reportedAt ?? {}), id, row.day));
     }
     // One statement per table, however many rows: D1 limits the queries of one invocation.
     if (this.newDays.length) {

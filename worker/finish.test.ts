@@ -377,3 +377,40 @@ describe('catching up: memorized yesterday or today', () => {
     expect((await u.post('/api/finish', FULL)).status).toBe(200);
   });
 });
+
+describe('the times the phone saw each wird marked «تم»', () => {
+  it('are kept with «إتمام», shown in the log, and taken back by undo', async () => {
+    const { w, u } = await started();
+    const t = { hifz: w.now - 60_000, review: w.now - 30_000 };
+    expect((await u.post('/api/finish', { ...FULL, times: t })).status).toBe(200);
+    expect(JSON.parse(row(w).reported_at)).toEqual(t);
+    expect((await u.get('/api/log')).body.days[0].reportedAt).toEqual(t);
+    await u.post('/api/undo', { day: D });
+    expect(row(w).reported_at).toBe('{}');
+  });
+
+  it('are optional, for older apps', async () => {
+    const { w, u } = await started();
+    expect((await u.post('/api/finish', FULL)).status).toBe(200);
+    expect(row(w).reported_at).toBe('{}');
+  });
+
+  it.each([
+    ['before the day began', (now: number) => ({ hifz: bounds(D).start - 1 }) as object],
+    ['far ahead of the server', (now: number) => ({ hifz: now + 3 * 60_000 })],
+    ['for a wird the day does not have', (now: number) => ({ rabt: now })],
+    ['for an unknown wird', (now: number) => ({ tafsir: now })],
+    ['not a whole number', (now: number) => ({ hifz: now - 0.5 })],
+    ['not an object', () => [1]],
+  ])('refuses a time %s', async (_n, times) => {
+    const { w, u } = await started();
+    expect((await u.post('/api/finish', { ...FULL, times: times(w.now) })).body).toEqual({ error: 'bad_request' });
+    expect(row(w).verdict).toBeNull();
+  });
+
+  it('brings a phone a little ahead of the server back to now', async () => {
+    const { w, u } = await started();
+    expect((await u.post('/api/finish', { ...FULL, times: { hifz: w.now + 60_000 } })).status).toBe(200);
+    expect(JSON.parse(row(w).reported_at)).toEqual({ hifz: w.now });
+  });
+});

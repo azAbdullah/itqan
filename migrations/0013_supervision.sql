@@ -5,6 +5,9 @@ ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'student' CHECK (role IN
 -- The student decides whether followers see the written reason of an excuse. Off by default.
 ALTER TABLE plan_state ADD COLUMN share_reasons INTEGER NOT NULL DEFAULT 0 CHECK (share_reasons IN (0, 1));
 
+-- When the student's phone saw each wird marked «تم», sent with «إتمام»; shown to the student and followers.
+ALTER TABLE days ADD COLUMN reported_at TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(reported_at));
+
 -- A link is never deleted: ending it writes ended_at, so the history of who could see what stays.
 CREATE TABLE supervision (
   student_id TEXT NOT NULL REFERENCES users(id),

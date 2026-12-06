@@ -312,3 +312,13 @@ body, .card, .inset, .step-body, .step-n, .disc, .topbar, .tabs { transition: ba
 .recordings audio { inline-size: 100%; }
 .scroll-x { overflow-x: auto; }
 .periods th { white-space: nowrap; }
+
+/* A follower's students: seven squares of verdict colours. */
+.dots { display: flex; gap: .3rem; list-style: none; padding: 0; margin: .3rem 0; }
+.dot { width: 14px; height: 14px; border-radius: 3px; background: var(--inset); border: 1px solid var(--line); }
+.d-done { background: var(--done); border-color: var(--done); }
+.d-caught_up { background: var(--caught); border-color: var(--caught); }
+.d-excused { background: var(--excused); border-color: var(--excused); }
+.d-missed { background: var(--missed); border-color: var(--missed); }
+.d-suspended { background: var(--paused); border-color: var(--paused); }
+.card.student { display: grid; gap: .3rem; color: inherit; text-decoration: none; }

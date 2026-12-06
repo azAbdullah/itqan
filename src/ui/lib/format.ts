@@ -91,6 +91,10 @@ export function duration(ms: number): string {
 export const time = (ms: number): string =>
   new Intl.DateTimeFormat(LOCALE, { hour: 'numeric', minute: '2-digit' }).format(ms);
 
+/** A time of day in another person's city, like a student's for a follower. */
+export const timeIn = (ms: number, timeZone: string): string =>
+  new Intl.DateTimeFormat(LOCALE, { timeZone, hour: 'numeric', minute: '2-digit' }).format(ms);
+
 export const dateTime = (ms: number): string =>
   new Intl.DateTimeFormat(LOCALE, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(ms);
 

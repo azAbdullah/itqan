@@ -1,7 +1,12 @@
-import type { Link, Role } from '../src/shared/api';
+import { programDay } from '../src/domain/clock';
+import type { Day } from '../src/domain/dates';
+import { standing } from '../src/domain/standing';
+import type { Config, Link, LogVerdict, Role, StudentDay, StudentSummary } from '../src/shared/api';
 import { audit, once, text } from './admin';
 import type { Authorized, User } from './authorize';
-import { HttpError, type Env } from './env';
+import { HttpError, json, type Env } from './env';
+import { EXCUSE_NAME, monthOf, placeOf, toStanding, type EventRecord } from './state';
+import { streaks, type VerdictRow } from './stats';
 
 /** A follower and a student, from the view of the side that reads it. */
 export interface LinkRow { student_id: string; supervisor_id: string; by: Link['by']; status: Link['status']; name: string }
@@ -87,4 +92,64 @@ export async function followersOf(env: Env): Promise<Map<string, Link[]>> {
     out.set(r.student_id, list);
   }
   return out;
+}
+
+/** The kind of an excuse, never its written details: what a follower sees unless the student shares reasons. */
+export function kindOnly(reason: string | null): string | null {
+  if (reason === null) return null;
+  return Object.values(EXCUSE_NAME).find((name) => reason.startsWith(`${name}:`)) ?? null;
+}
+
+/** Whether the student lets followers read the written reasons. */
+export async function sharesReasons(env: Env, studentId: string): Promise<boolean> {
+  const row = await env.DB.prepare('SELECT share_reasons FROM plan_state WHERE user_id = ?').bind(studentId).first<{ share_reasons: number }>();
+  return row?.share_reasons === 1;
+}
+
+/** Seven closed days for the row of colours, and the open one. */
+const RECENT_DAYS = 8;
+
+/** GET /api/students: every student this account follows, one batch for all of them. */
+export async function students(env: Env, { session }: Authorized, _url: URL, now: number): Promise<Response> {
+  const me = session.user;
+  if (!follows(me.role)) return json({ students: [] });
+  const linked = `SELECT student_id FROM supervision WHERE supervisor_id = ?1 AND status = 'active' AND ended_at IS NULL`;
+  const since = new Date(now - (RECENT_DAYS + 2) * 86_400_000).toISOString().slice(0, 10);
+  const q = (sql: string, ...more: unknown[]) => env.DB.prepare(sql).bind(me.id, ...more);
+  const [people, recent, closed, legacy, events, settings] = (await env.DB.batch<unknown>([
+    q(`SELECT u.id, u.name, p.memorized_count,
+         (SELECT config FROM configs c WHERE c.user_id = u.id ORDER BY effective_day DESC LIMIT 1) AS config
+       FROM users u JOIN plan_state p ON p.user_id = u.id WHERE u.id IN (${linked}) ORDER BY u.created_at`),
+    q(`SELECT user_id, day, verdict, completed_at, fajr_at, dhuhr_at FROM days WHERE user_id IN (${linked}) AND day >= ?2 ORDER BY day`, since),
+    q(`SELECT user_id, day, verdict FROM days WHERE user_id IN (${linked}) AND verdict IS NOT NULL ORDER BY day`),
+    q(`SELECT user_id, day, json_extract(data, '$.status') AS verdict FROM legacy WHERE user_id IN (${linked}) ORDER BY day`),
+    q(`SELECT user_id, kind, day FROM events INDEXED BY events_standing WHERE user_id IN (${linked})
+         AND kind IN ('missed', 'suspended', 'reopened', 'miss_cancelled') ORDER BY id`),
+    env.DB.prepare(`SELECT value FROM settings WHERE key = 'hijri_shift'`),
+  ])).map((r) => r.results);
+  const raw = Number((settings![0] as { value: string } | undefined)?.value ?? 0);
+  const shift: -1 | 0 | 1 = raw === 1 || raw === -1 ? raw : 0;
+  const group = <T extends { user_id: string }>(rows: T[]): Map<string, T[]> => {
+    const out = new Map<string, T[]>();
+    for (const r of rows) out.set(r.user_id, [...(out.get(r.user_id) ?? []), r]);
+    return out;
+  };
+  type Recent = { user_id: string; day: Day; verdict: LogVerdict | null; completed_at: number | null; fajr_at: number | null; dhuhr_at: number | null };
+  const recentOf = group(recent as Recent[]);
+  const verdictsOf = group([...(legacy as (VerdictRow & { user_id: string })[]), ...(closed as (VerdictRow & { user_id: string })[])]);
+  const eventsOf = group(events as (EventRecord & { user_id: string })[]);
+  const list = (people as { id: string; name: string; memorized_count: number; config: string | null }[]).map((p): StudentSummary => {
+    const config = p.config ? JSON.parse(p.config) as Config : null, place = config ? placeOf(config) : null;
+    const s = place ? standing(toStanding(eventsOf.get(p.id) ?? []), programDay(now, place), (d) => monthOf(d, shift)) : null;
+    const rows = (verdictsOf.get(p.id) ?? []).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+    const days: StudentDay[] = (recentOf.get(p.id) ?? []).slice(-RECENT_DAYS).map((d) => ({
+      day: d.day, verdict: d.verdict, completedAt: d.completed_at, fajr: d.fajr_at, dhuhr: d.dhuhr_at,
+    }));
+    return {
+      id: p.id, name: p.name, timeZone: place?.timeZone ?? null, chancesLeft: s?.chancesLeft ?? 0,
+      suspended: s?.suspendedSince != null, streak: streaks(rows).current, memorizedUnits: p.memorized_count,
+      dailyUnits: config?.dailyUnits ?? 2, days,
+    };
+  });
+  return json({ students: list });
 }

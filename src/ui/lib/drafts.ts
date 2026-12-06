@@ -1,10 +1,11 @@
 import type { Day } from '../../domain/dates';
-import type { WirdKind } from '../../domain/verdict';
+import { WIRDS, type WirdKind } from '../../domain/verdict';
 import type { HifzKind, HifzTarget, Today } from '../../shared/api';
 import { DRAFT_PREFIX, keysWith, type KV } from './storage';
 
 /** Personal marks on this device. They are never sent and never count as recorded. */
-export interface Draft { checks: Record<string, true>; counts: Record<string, number> }
+/** `at`: when each whole wird was marked «تم» on this device; sent with «إتمام» for the log. */
+export interface Draft { checks: Record<string, true>; counts: Record<string, number>; at?: Partial<Record<WirdKind, number>> }
 
 export const TARGET: Partial<Record<WirdKind, number>> = { repeat: 5, hifz: 40 };
 /** What comes before repeating the new page. Marks on this device, like every draft. */
@@ -55,12 +56,16 @@ export const draftKey = (user: string, day: Day): string => `${DRAFT_PREFIX}${en
 export const markKey = (wird: WirdKind, page: string): string => `${wird}:${page}`;
 
 export function loadDraft(store: KV, user: string, day: Day): Draft {
-  const draft: Draft = { checks: {}, counts: {} };
+  const draft: Draft = { checks: {}, counts: {}, at: {} };
   try {
     const raw = JSON.parse(store.getItem(draftKey(user, day)) ?? 'null') as Partial<Draft> | null;
     for (const [k, v] of Object.entries(raw?.checks ?? {})) if (v === true) draft.checks[k] = true;
     for (const [k, v] of Object.entries(raw?.counts ?? {})) {
       if (Number.isInteger(v) && v > 0 && v <= MAX_COUNT) draft.counts[k] = v;
+    }
+    for (const w of WIRDS) {
+      const t = raw?.at?.[w];
+      if (Number.isInteger(t) && t! > 0) draft.at![w] = t;
     }
   } catch { /* A damaged draft starts empty. */ }
   return draft;
@@ -82,10 +87,13 @@ function write(store: KV, user: string, day: Day, draft: Draft): { draft: Draft;
   }
 }
 
-export const toggleCheck = (store: KV, user: string, day: Day, key: string, hifz: readonly number[] = []) =>
+/** `now` is the server's time as this device knows it; a whole wird marked «تم» keeps it, unmarked loses it. */
+export const toggleCheck = (store: KV, user: string, day: Day, key: string, hifz: readonly number[] = [], now = Date.now()) =>
   change(store, user, day, (d) => {
     if (d.checks[key]) delete d.checks[key]; else d.checks[key] = true;
     if (hifz.length) d.checks[unitsKey(hifz)] = true;
+    const wird = WIRDS.find((w) => key === wirdKey(w));
+    if (wird) { d.at ??= {}; if (d.checks[key]) d.at[wird] = now; else delete d.at[wird]; }
   });
 
 export const addCount = (store: KV, user: string, day: Day, key: string, by: 1 | -1, hifz: readonly number[] = []) =>
@@ -105,7 +113,7 @@ export function carryHifz(store: KV, user: string, today: Pick<Today, 'day' | 'i
   if (!old.checks[units]) return;
   const mine = (k: string) => k.startsWith('hifz:') || k === wirdKey('hifz') || k === units;
   const keep = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([k]) => mine(k)));
-  write(store, user, today.day, { checks: keep(old.checks), counts: keep(old.counts) });
+  write(store, user, today.day, { checks: keep(old.checks), counts: keep(old.counts), at: old.at?.hifz ? { hifz: old.at.hifz } : {} });
 }
 
 /**

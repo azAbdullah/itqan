@@ -102,6 +102,17 @@ export type Role = 'student' | 'supervisor' | 'both';
 export interface Link { id: string; name: string; by: 'admin' | 'student'; status: 'pending' | 'active' }
 /** A one-way note from a follower, shown until the student marks it read. */
 export interface Note { id: number; from: string; text: string; at: number }
+/** One recent day of a student, for a follower's list: the open day has no verdict yet. */
+export interface StudentDay { day: Day; verdict: LogVerdict | null; completedAt: number | null; fajr: number | null; dhuhr: number | null }
+/** GET /api/students: each student a follower may see, in one request. */
+export interface StudentSummary {
+  id: string; name: string;
+  /** The student's own clock, for times on screen; null before setup. */
+  timeZone: string | null;
+  chancesLeft: number; suspended: boolean; streak: number; memorizedUnits: number; dailyUnits: number;
+  /** The last 8 days, oldest first: seven closed and the open one. */
+  days: StudentDay[];
+}
 /** GET /api/supervision: both sides of the account's links. */
 export interface Supervision {
   /** Followers see the written reason of an excuse only when the student allows it. */
@@ -164,6 +175,8 @@ export interface LogDay {
   day: Day; verdict: LogVerdict; cancelledMiss: boolean; isRepeat: boolean;
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
   doneAt: Partial<Record<WirdKind, number>>; excuseAt: number | null; excuseReason: string | null; completedAt: number | null;
+  /** When the student's phone saw each wird marked «تم»; sent with «إتمام», empty on older days. */
+  reportedAt?: Partial<Record<WirdKind, number>>;
   hifzTarget: HifzTarget | null;
   /** The kind of each page of the day's hifz, in order; null on older days. */
   hifzKinds: HifzKind[] | null;
@@ -218,7 +231,7 @@ export interface ExcuseBody { day: Day; reason: string }
 export interface CompleteBody { day: Day }
 /** When catching up a day with hifz: memorized on the day itself, or only now. */
 export type HifzOn = 'yesterday' | 'today';
-export interface FinishBody { day: Day; hifz: boolean; target: HifzTarget | null; hifzOn?: HifzOn }
+export interface FinishBody { day: Day; hifz: boolean; target: HifzTarget | null; hifzOn?: HifzOn; times?: Partial<Record<WirdKind, number>> }
 export interface ExcusesBody { from: Day; to: Day; kind: ExcuseKind; details: string }
 export interface ImportBody { config: Config; source: string; rows: LegacyRow[] }
 export interface FocusBody { focus: Focus | null }
