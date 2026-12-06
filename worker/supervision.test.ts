@@ -196,3 +196,106 @@ describe('what a follower reads', () => {
     expect(w.sql('SELECT * FROM plan_state WHERE user_id = ?', omar.id)).toEqual(before);
   });
 });
+
+describe('the student invites, the follower answers', () => {
+  async function ready() {
+    const t = await three();
+    await t.role(t.abu, 'supervisor');
+    return t;
+  }
+  const sup = async (c: Client) => (await c.get('/api/supervision')).body;
+
+  it('invite, wait, accept, read, cancel, and then nothing', async () => {
+    const { omar, abu, reads } = await ready();
+    expect((await omar.post('/api/supervisors/invite', { email: 'ABU@x.test' })).status).toBe(200);
+    expect((await sup(omar)).supervisors).toEqual([{ id: abu.id, name: '', by: 'student', status: 'pending' }]);
+    expect(await reads(abu, omar)).toBe('not_found'); // not before the answer
+    expect((await sup(abu)).invitations).toEqual([{ id: omar.id, name: '', by: 'student', status: 'pending' }]);
+    expect((await abu.post('/api/supervision/answer', { studentId: omar.id, accept: true })).status).toBe(200);
+    expect(await reads(abu, omar)).toBe(true);
+    expect((await sup(abu)).invitations).toEqual([]);
+    expect((await omar.post('/api/supervisors/cancel', { supervisorId: abu.id })).status).toBe(200);
+    expect(await reads(abu, omar)).toBe('not_found');
+    expect((await sup(omar)).supervisors).toEqual([]);
+  });
+
+  it('a refused invitation ends, and the student may ask again', async () => {
+    const { w, omar, abu } = await ready();
+    await omar.post('/api/supervisors/invite', { email: 'abu@x.test' });
+    expect((await abu.post('/api/supervision/answer', { studentId: omar.id, accept: false })).status).toBe(200);
+    expect((await sup(omar)).supervisors).toEqual([]);
+    expect((await abu.post('/api/supervision/answer', { studentId: omar.id, accept: true })).body).toEqual({ error: 'not_found' });
+    w.now += 1000;
+    expect((await omar.post('/api/supervisors/invite', { email: 'abu@x.test' })).status).toBe(200);
+  });
+
+  it('an address that is no follower, or unknown, or oneself, gets the same answer', async () => {
+    const { omar, boss } = await ready();
+    for (const email of ['boss@x.test', 'nobody@x.test', 'omar@x.test']) {
+      expect((await omar.post('/api/supervisors/invite', { email })).body).toEqual({ error: 'not_found' });
+    }
+    expect(boss).toBeTruthy();
+  });
+
+  it('the student cannot end what the admin set, and cannot invite twice', async () => {
+    const { omar, abu, link } = await ready();
+    await link(omar, abu);
+    expect((await sup(omar)).supervisors).toEqual([{ id: abu.id, name: '', by: 'admin', status: 'active' }]);
+    expect((await omar.post('/api/supervisors/cancel', { supervisorId: abu.id })).body).toEqual({ error: 'forbidden' });
+    expect((await omar.post('/api/supervisors/invite', { email: 'abu@x.test' })).body).toEqual({ error: 'conflict' });
+  });
+
+  it('a follower only invites nobody, and a student answers nothing', async () => {
+    const { omar, abu } = await ready();
+    expect((await abu.post('/api/supervisors/invite', { email: 'omar@x.test' })).body).toEqual({ error: 'bad_request' });
+    expect((await omar.post('/api/supervision/answer', { studentId: abu.id, accept: true })).body).toEqual({ error: 'not_found' });
+  });
+});
+
+describe('reasons and notes', () => {
+  async function linked() {
+    const t = await three();
+    await t.role(t.abu, 'supervisor');
+    await t.link(t.omar, t.abu);
+    return t;
+  }
+
+  it('the student switches the reasons on and off', async () => {
+    const { omar, abu } = await linked();
+    await omar.post('/api/excuse', { day: '2026-12-02', reason: 'زيارة أهلي' });
+    await omar.post('/api/complete', { day: await omar.doAll(false) });
+    const seen = async () => (await abu.get(`/api/students/log?id=${omar.id}`)).body.days[0].excuseReason;
+    expect((await omar.get('/api/supervision')).body.shareReasons).toBe(false);
+    await omar.post('/api/share-reasons', { share: true });
+    expect(await seen()).toBe('زيارة أهلي');
+    await omar.post('/api/share-reasons', { share: false });
+    expect(await seen()).toBeNull();
+    expect((await omar.post('/api/share-reasons', { share: 'yes' })).body).toEqual({ error: 'bad_request' });
+  });
+
+  it('a note goes one way, shows until read, and the follower sees that it was read', async () => {
+    const { omar, abu, boss } = await linked();
+    await abu.post('/api/name', { name: 'أبو أحمد' });
+    expect((await abu.post('/api/notes', { studentId: omar.id, text: '  أحسنت، واصل  ' })).status).toBe(200);
+    const notes = (await omar.get('/api/supervision')).body.notes;
+    expect(notes).toEqual([{ id: notes[0].id, from: 'أبو أحمد', text: 'أحسنت، واصل', at: expect.any(Number) }]);
+    expect((await abu.get(`/api/students/notes?id=${omar.id}`)).body.notes[0]).toMatchObject({ text: 'أحسنت، واصل', readAt: null });
+    expect((await boss.post('/api/notes/read', { id: notes[0].id })).body).toEqual({ error: 'not_found' }); // not boss's note
+    expect((await omar.post('/api/notes/read', { id: notes[0].id })).status).toBe(200);
+    expect((await omar.get('/api/supervision')).body.notes).toEqual([]);
+    expect((await abu.get(`/api/students/notes?id=${omar.id}`)).body.notes[0].readAt).toEqual(expect.any(Number));
+    expect((await omar.post('/api/notes/read', { id: notes[0].id })).body).toEqual({ error: 'not_found' });
+  });
+
+  it('a note needs a link and 1 to 500 characters; a student cannot send one', async () => {
+    const { omar, abu, boss, link } = await linked();
+    expect((await abu.post('/api/notes', { studentId: omar.id, text: '' })).body).toEqual({ error: 'bad_request' });
+    expect((await abu.post('/api/notes', { studentId: omar.id, text: 'x'.repeat(501) })).body).toEqual({ error: 'bad_request' });
+    expect((await abu.post('/api/notes', { studentId: omar.id, text: 'x'.repeat(500) })).status).toBe(200);
+    expect((await omar.post('/api/notes', { studentId: abu.id, text: 'x' })).body).toEqual({ error: 'not_found' });
+    expect((await abu.post('/api/notes', { studentId: boss.id, text: 'x' })).body).toEqual({ error: 'not_found' });
+    await link(omar, abu, 'unlink');
+    expect((await abu.post('/api/notes', { studentId: omar.id, text: 'x' })).body).toEqual({ error: 'not_found' });
+    expect((await abu.get(`/api/students/notes?id=${omar.id}`)).body).toEqual({ error: 'not_found' });
+  });
+});

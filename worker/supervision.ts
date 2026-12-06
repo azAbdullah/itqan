@@ -1,7 +1,7 @@
 import { programDay } from '../src/domain/clock';
 import type { Day } from '../src/domain/dates';
 import { standing } from '../src/domain/standing';
-import type { Config, Link, LogVerdict, Role, StudentDay, StudentSummary } from '../src/shared/api';
+import type { Config, Link, LogVerdict, Note, Role, SentNote, StudentDay, StudentSummary, Supervision } from '../src/shared/api';
 import { audit, once, text } from './admin';
 import type { Authorized, User } from './authorize';
 import { HttpError, json, type Env } from './env';
@@ -152,4 +152,95 @@ export async function students(env: Env, { session }: Authorized, _url: URL, now
     };
   });
   return json({ students: list });
+}
+
+// --- the student's side and the follower's answers ---
+
+/** GET /api/supervision: who follows me, my unread notes, and (for a follower) students waiting for my answer. */
+export async function overviewOf(env: Env, { session }: Authorized): Promise<Response> {
+  const id = session.user.id;
+  const [plan, mine, notes, asking] = (await env.DB.batch<unknown>([
+    env.DB.prepare('SELECT share_reasons FROM plan_state WHERE user_id = ?').bind(id),
+    env.DB.prepare(`SELECT s.supervisor_id AS id, u.name, s.by, s.status FROM supervision s JOIN users u ON u.id = s.supervisor_id
+        WHERE s.student_id = ? AND s.ended_at IS NULL ORDER BY s.created_at`).bind(id),
+    env.DB.prepare(`SELECT n.id, u.name AS "from", n.text, n.created_at AS at FROM notes n JOIN users u ON u.id = n.supervisor_id
+        WHERE n.student_id = ? AND n.read_at IS NULL ORDER BY n.id`).bind(id),
+    env.DB.prepare(`SELECT s.student_id AS id, u.name, s.by, s.status FROM supervision s JOIN users u ON u.id = s.student_id
+        WHERE s.supervisor_id = ? AND s.status = 'pending' AND s.ended_at IS NULL ORDER BY s.created_at`).bind(id),
+  ])).map((r) => r.results);
+  const body: Supervision = {
+    shareReasons: (plan![0] as { share_reasons: number } | undefined)?.share_reasons === 1,
+    supervisors: mine as Link[], notes: notes as Note[], invitations: follows(session.user.role) ? asking as Link[] : [],
+  };
+  return json(body);
+}
+
+/** POST /api/supervisors/invite {email}: a student asks a follower; it waits for the follower's answer. */
+export const invite = (env: Env, auth: Authorized, url: URL, now: number): Promise<Response> => once(env, auth, url.pathname, now, async (remember) => {
+  const me = auth.session.user;
+  if (!studies(me.role)) throw new HttpError('bad_request');
+  const email = text(auth.body.email, 254).toLowerCase();
+  // Unknown, or not a follower: the same answer, so an address says nothing about its account.
+  const sup = await env.DB.prepare(`SELECT id, role FROM users WHERE lower(email) = ? AND id <> ?`).bind(email, me.id).first<{ id: string; role: Role }>();
+  if (!sup || !follows(sup.role)) throw new HttpError('not_found');
+  const live = await env.DB.prepare('SELECT 1 FROM supervision WHERE student_id = ? AND supervisor_id = ? AND ended_at IS NULL').bind(me.id, sup.id).first();
+  if (live) throw new HttpError('conflict');
+  await env.DB.batch([env.DB.prepare(`INSERT INTO supervision (student_id, supervisor_id, by, status, created_at) VALUES (?, ?, 'student', 'pending', ?)`)
+    .bind(me.id, sup.id, now), remember]);
+});
+
+/** POST /api/supervisors/cancel {supervisorId}: the student ends a link they made; the admin's stay. */
+export const cancel = (env: Env, auth: Authorized, url: URL, now: number): Promise<Response> => once(env, auth, url.pathname, now, async (remember) => {
+  const supervisorId = text(auth.body.supervisorId, 64);
+  const live = await env.DB.prepare('SELECT by FROM supervision WHERE student_id = ? AND supervisor_id = ? AND ended_at IS NULL')
+    .bind(auth.session.user.id, supervisorId).first<{ by: Link['by'] }>();
+  if (!live) throw new HttpError('not_found');
+  if (live.by === 'admin') throw new HttpError('forbidden');
+  await env.DB.batch([env.DB.prepare('UPDATE supervision SET ended_at = ? WHERE student_id = ? AND supervisor_id = ? AND ended_at IS NULL')
+    .bind(now, auth.session.user.id, supervisorId), remember]);
+});
+
+/** POST /api/supervision/answer {studentId, accept}: the follower accepts or refuses a student's invitation. */
+export const answer = (env: Env, auth: Authorized, url: URL, now: number): Promise<Response> => once(env, auth, url.pathname, now, async (remember) => {
+  const me = auth.session.user, studentId = text(auth.body.studentId, 64), accept = auth.body.accept;
+  if (typeof accept !== 'boolean') throw new HttpError('bad_request');
+  if (!follows(me.role)) throw new HttpError('not_found');
+  const waiting = await env.DB.prepare(`SELECT 1 FROM supervision WHERE student_id = ? AND supervisor_id = ? AND status = 'pending' AND ended_at IS NULL`)
+    .bind(studentId, me.id).first();
+  if (!waiting) throw new HttpError('not_found');
+  await env.DB.batch([env.DB.prepare(`UPDATE supervision SET ${accept ? `status = 'active'` : 'ended_at = ?3'}
+      WHERE student_id = ?1 AND supervisor_id = ?2 AND status = 'pending' AND ended_at IS NULL`).bind(studentId, me.id, ...(accept ? [] : [now])), remember]);
+});
+
+/** POST /api/share-reasons {share}: whether followers read the written reasons of excuses. */
+export const shareReasons = (env: Env, auth: Authorized, url: URL, now: number): Promise<Response> => once(env, auth, url.pathname, now, async (remember) => {
+  if (typeof auth.body.share !== 'boolean') throw new HttpError('bad_request');
+  await env.DB.batch([env.DB.prepare('UPDATE plan_state SET share_reasons = ? WHERE user_id = ?').bind(auth.body.share ? 1 : 0, auth.session.user.id), remember]);
+});
+
+/** POST /api/notes {studentId, text}: one way, from a follower to a student they follow. */
+export const sendNote = (env: Env, auth: Authorized, url: URL, now: number): Promise<Response> => once(env, auth, url.pathname, now, async (remember) => {
+  const studentId = await requireSupervises(env, auth.session.user, auth.body.studentId);
+  const body = text(auth.body.text, 500);
+  await env.DB.batch([env.DB.prepare('INSERT INTO notes (supervisor_id, student_id, text, created_at) VALUES (?, ?, ?, ?)')
+    .bind(auth.session.user.id, studentId, body, now), remember]);
+});
+
+/** POST /api/notes/read {id}: the student marks a note read; it leaves the home screen. */
+export const readNote = (env: Env, auth: Authorized, url: URL, now: number): Promise<Response> => once(env, auth, url.pathname, now, async (remember) => {
+  const id = auth.body.id;
+  if (typeof id !== 'number' || !Number.isInteger(id) || id < 1) throw new HttpError('bad_request');
+  const unread = await env.DB.prepare('SELECT 1 FROM notes WHERE id = ? AND student_id = ? AND read_at IS NULL').bind(id, auth.session.user.id).first();
+  if (!unread) throw new HttpError('not_found');
+  await env.DB.batch([env.DB.prepare('UPDATE notes SET read_at = ? WHERE id = ? AND student_id = ? AND read_at IS NULL')
+    .bind(now, id, auth.session.user.id), remember]);
+});
+
+/** GET /api/students/notes?id=: what this follower sent the student, newest first, and whether it was read. */
+export async function sentNotes(env: Env, auth: Authorized, url: URL): Promise<Response> {
+  const ids = url.searchParams.getAll('id');
+  const studentId = await requireSupervises(env, auth.session.user, ids.length === 1 ? ids[0] : null);
+  const { results } = await env.DB.prepare(`SELECT id, text, created_at AS at, read_at AS readAt FROM notes
+      WHERE supervisor_id = ? AND student_id = ? ORDER BY id DESC LIMIT 100`).bind(auth.session.user.id, studentId).all<SentNote>();
+  return json({ notes: results });
 }

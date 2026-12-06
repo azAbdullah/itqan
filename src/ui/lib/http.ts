@@ -26,7 +26,6 @@ const MESSAGES: Record<ErrorCode, string> = {
   server: 'خطأ في الخادم. لم يُؤكَّد أي تسجيل.',
   not_found: 'لا يوجد متابع بهذا البريد، أو لم تعد المتابعة قائمة.',
   has_wird: 'لهذا الحساب ورد قائم، فاختر له «الاثنين» بدل «متابع فقط».',
-  note_limit: 'أرسلت عشر ملاحظات اليوم. تقدر ترسل غيرها غدًا.',
 };
 export const message = (code: ErrorCode): string => MESSAGES[code];
 

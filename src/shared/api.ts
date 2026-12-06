@@ -113,6 +113,8 @@ export interface StudentSummary {
   /** The last 8 days, oldest first: seven closed and the open one. */
   days: StudentDay[];
 }
+/** A note this follower sent, and whether the student has read it. */
+export interface SentNote { id: number; text: string; at: number; readAt: number | null }
 /** GET /api/supervision: both sides of the account's links. */
 export interface Supervision {
   /** Followers see the written reason of an excuse only when the student allows it. */
@@ -186,7 +188,7 @@ export interface LogDay {
 
 export type ErrorCode = 'unauthenticated' | 'not_invited' | 'forbidden' | 'bad_request'
   | 'suspended' | 'closed' | 'excuse_not_allowed' | 'not_complete' | 'focus_locked' | 'conflict' | 'rate_limited' | 'name_limit' | 'amount_limit' | 'too_large' | 'server'
-  | 'not_found' | 'has_wird' | 'note_limit';
+  | 'not_found' | 'has_wird';
 export interface ApiError { error: ErrorCode }
 
 /**

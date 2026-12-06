@@ -21,11 +21,14 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/admin/cancel', { userId: 'x', day: D, reason: 'r' }], ['POST', '/api/admin/publish', { kind: 'hijri', value: 0, reason: 'r' }],
   ['POST', '/api/admin/role', { userId: 'x', role: 'both', reason: 'r' }],
   ['POST', '/api/admin/supervise', { studentId: 'x', supervisorId: 'y', action: 'link', reason: 'r' }],
+  ['POST', '/api/supervisors/invite', { email: 'z@x.test' }], ['POST', '/api/supervisors/cancel', { supervisorId: 'x' }],
+  ['POST', '/api/supervision/answer', { studentId: 'x', accept: true }], ['POST', '/api/share-reasons', { share: true }],
+  ['POST', '/api/notes', { studentId: 'x', text: 'n' }], ['POST', '/api/notes/read', { id: 1 }],
   ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
 ];
-const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export', '/api/excuses', '/api/stats', '/api/page?n=1', '/api/students'];
+const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export', '/api/excuses', '/api/stats', '/api/page?n=1', '/api/students', '/api/supervision'];
 /** A follower's reads of one student: 404 unless linked, tested in supervision.test.ts. */
-const STUDENT_READS = ['/api/students/log?id=x', '/api/students/stats?id=x', '/api/students/page?id=x&n=1'];
+const STUDENT_READS = ['/api/students/log?id=x', '/api/students/stats?id=x', '/api/students/page?id=x&n=1', '/api/students/notes?id=x'];
 const TABLES = ['users', 'plan_state', 'configs', 'days', 'memorized', 'events', 'idempotency', 'excuses'];
 
 async function ready() {
@@ -102,7 +105,10 @@ describe('one user cannot reach another', () => {
       // A's id anywhere is refused, and without it B acts on B alone.
       for (const id of ['userId', 'user_id', 'sub', 'email']) {
         // Naming a target is part of the admin routes, which refuse anyone else.
-        expect((await b.call(m, p, { ...body, [id]: a.id })).body).toEqual({ error: id in body || /^\/api\/(admin|import)/.test(p) ? 'forbidden' : 'bad_request' });
+        const r = await b.call(m, p, { ...body, [id]: a.id });
+        // A student's invitation names a follower by address: A's id there finds no follower.
+        if (p === '/api/supervisors/invite' && id === 'email') expect(r.body).toEqual({ error: 'not_found' });
+        else expect(r.body).toEqual({ error: id in body || /^\/api\/(admin|import)/.test(p) ? 'forbidden' : 'bad_request' });
       }
       await b.call(m, p, body);
       expect((await b.call(m, `${p}?userId=${a.id}`, body)).status).toBe(/^.api.(admin|import)/.test(p) ? 403 : 400);
