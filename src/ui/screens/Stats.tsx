@@ -64,7 +64,7 @@ function Periods({ me, s }: { me: Owner; s: StatsData }) {
   );
 }
 
-function Forecast({ me, s }: { me: Owner; s: StatsData }) {
+function Forecast({ me, s, follower }: { me: Owner; s: StatsData; follower?: boolean }) {
   const left = 1208 - me.memorizedUnits, daily = me.dailyUnits;
   const days = forecastDays(left, daily, s.hifzDays30, s.days30);
   const { s: app } = useApp();
@@ -73,9 +73,9 @@ function Forecast({ me, s }: { me: Owner; s: StatsData }) {
   return (
     <section class="card" aria-label="توقع الختمة">
       <h2>توقع الختمة</h2>
-      {left === 0 ? <p>ختمت المصحف، ما شاء الله.</p> : at === null ? <p>لا يمكن التوقع قبل أن تحفظ في الأيام الأخيرة.</p> : <>
+      {left === 0 ? <p>{follower ? 'ختم' : 'ختمت'} المصحف، ما شاء الله.</p> : at === null ? <p>لا يمكن التوقع قبل أن {follower ? 'يحفظ' : 'تحفظ'} في الأيام الأخيرة.</p> : <>
         <p class="lead">تقريبًا {new Intl.DateTimeFormat('ar', { timeZone: zone, month: 'long', year: 'numeric' }).format(at)} ({hijriDate(at, zone, me.hijriShift ?? 0)})</p>
-        <p class="hint">باقٍ {num(left / 2)} صفحة، والمقدار {num(daily / 2)} صفحة، وحفظت في {num(s.hifzDays30)} من آخر {num(s.days30)} يومًا، فالمتوقع نحو {num(days!)} يومًا. تقدير لا وعد.</p>
+        <p class="hint">باقٍ {num(left / 2)} صفحة، والمقدار {num(daily / 2)} صفحة، و{follower ? 'حفظ' : 'حفظت'} في {num(s.hifzDays30)} من آخر {num(s.days30)} يومًا، فالمتوقع نحو {num(days!)} يومًا. تقدير لا وعد.</p>
       </>}
     </section>
   );
@@ -141,7 +141,7 @@ export function StatsCards({ owner, statsPath, pagePath, follower }: { owner: Ow
   return s === null ? <p class="center" role="status">جارٍ التحميل…</p> : s === 'failed' ? <Note tone="bad"><p>تعذّرت قراءة الإحصاءات من الخادم.</p></Note> : <>
     <Week s={s} follower={follower} />
     <Periods me={owner} s={s} />
-    <Forecast me={owner} s={s} />
+    <Forecast me={owner} s={s} follower={follower} />
     <MushafMap me={owner} s={s} path={pagePath} />
   </>;
 }
