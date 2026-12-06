@@ -3,7 +3,7 @@ import { addDays } from '../../domain/dates';
 import { tahzib } from '../../domain/wird';
 import type { LogDay, Me, Today } from '../../shared/api';
 import { boundaryDelay, clockOffset, deadline } from './clock';
-import { addCount, draftKey, loadDraft, pruneDrafts, toggleCheck } from './drafts';
+import { addCount, boxFlips, draftKey, loadDraft, pruneDrafts, toggleCheck } from './drafts';
 import { amount, asItems, duration, formatRanges, groupPages, num, pageKey, parseNum } from './format';
 import { Intentions, intentionId } from './intentions';
 import { appendDays, filterLog, parseLog } from './log';
@@ -313,5 +313,18 @@ describe('the first choice', () => {
     expect(screenFor('ready', me({ roleChosen: false, name: '' }), '')).toEqual({ name: 'name' });
     expect(screenFor('ready', me({ roleChosen: true, state: 'setup', today: null }), '', false)).toEqual({ name: 'guide' });
     expect(screenFor('ready', me(), '')).toEqual({ name: 'today' });
+  });
+});
+
+describe('a wird box follows its pages', () => {
+  it('ticks when the last page is marked and unticks when one is undone after all were', () => {
+    expect(boxFlips(false, true, false)).toBe(true);
+    expect(boxFlips(true, false, true)).toBe(true);
+  });
+  it('leaves a box ticked or unticked by hand otherwise', () => {
+    expect(boxFlips(false, false, true)).toBe(false); // a hand tick stays while pages are marked one by one
+    expect(boxFlips(false, true, true)).toBe(false);
+    expect(boxFlips(true, false, false)).toBe(false);
+    expect(boxFlips(true, true, false)).toBe(false);
   });
 });

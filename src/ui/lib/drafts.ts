@@ -55,6 +55,13 @@ const unitsKey = (units: readonly number[]): string => `units:${units.join(',')}
 export const draftKey = (user: string, day: Day): string => `${DRAFT_PREFIX}${encodeURIComponent(user)}:${day}`;
 export const markKey = (wird: WirdKind, page: string): string => `${wird}:${page}`;
 
+/**
+ * Whether a wird's box flips after one of its pages changed: it ticks when the last page is done,
+ * and unticks when a page is undone after all were (owner, Dec 6). A box ticked by hand otherwise stays.
+ */
+export const boxFlips = (allBefore: boolean, allAfter: boolean, boxOn: boolean): boolean =>
+  (!allBefore && allAfter && !boxOn) || (allBefore && !allAfter && boxOn);
+
 export function loadDraft(store: KV, user: string, day: Day): Draft {
   const draft: Draft = { checks: {}, counts: {}, at: {} };
   try {

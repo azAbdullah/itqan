@@ -9,7 +9,7 @@ import type { ReviewItem } from '../../domain/wird';
 import type { HifzKind, HifzOn, LogVerdict, Me, Today as TodayData } from '../../shared/api';
 import { Button, Choices, Dialog, Icon, Note, Title, useApp, Verdict, type IconName } from '../components';
 import { boundaryDelay, deadline } from '../lib/clock';
-import { addCount, draftKey, HIFZ_STEPS, KIND_TARGET, keepHifzPages, kindKey, kindOf, kindsOf, loadDraft, markKey, MIN_SESSION, repeated, sessionKey, sessionNeeds, stepKey, TARGET, toggleCheck, twoSessions, TWO_SESSIONS, wirdKey, type Draft } from '../lib/drafts';
+import { addCount, boxFlips, draftKey, HIFZ_STEPS, KIND_TARGET, keepHifzPages, kindKey, kindOf, kindsOf, loadDraft, markKey, MIN_SESSION, repeated, sessionKey, sessionNeeds, stepKey, TARGET, toggleCheck, twoSessions, TWO_SESSIONS, wirdKey, type Draft } from '../lib/drafts';
 import { KIND_NAME, kindsText } from '../lib/view';
 import { amount, asItems, cityDate, cityTime, dateTime, dayName, duration, formatRanges, groupPages, hijriDate, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
@@ -69,7 +69,7 @@ function useDraft(me: Me, day: string, hifz: number[]) {
   }, [kv, user, day, sig]);
   return {
     draft, saved,
-    toggle: (key: string) => keep(toggleCheck(kv, user, day, key, hifz, Date.now() + s.offset)),
+    toggle: (key: string): Draft => { const r = toggleCheck(kv, user, day, key, hifz, Date.now() + s.offset); keep(r); return r.draft; },
     count: (key: string, by: 1 | -1): Draft => { const r = addCount(kv, user, day, key, by, hifz); keep(r); return r.draft; },
   };
 }
@@ -79,6 +79,11 @@ type DraftApi = ReturnType<typeof useDraft>;
 function Marks({ wird, items, d, locked }: { wird: WirdKind; items: ReviewItem[]; d: DraftApi; locked: boolean }) {
   const pages = groupPages(items), target = TARGET[wird];
   const marked = pages.filter((p) => d.draft.checks[markKey(wird, pageKey(p))]).length;
+  const all = (dr: Draft) => pages.every((p) => dr.checks[markKey(wird, pageKey(p))]);
+  const mark = (key: string) => {
+    const before = all(d.draft), next = d.toggle(key);
+    if (boxFlips(before, all(next), !!next.checks[wirdKey(wird)])) d.toggle(wirdKey(wird));
+  };
   return (
     <>
       <p class="hint">علاماتي: {num(marked)} من {num(pages.length)}. مسودة على جهازك للمساعدة.</p>
@@ -87,7 +92,7 @@ function Marks({ wird, items, d, locked }: { wird: WirdKind; items: ReviewItem[]
           const key = markKey(wird, pageKey(p)), n = d.draft.counts[key] ?? 0;
           return (
             <li key={key}>
-              <label class="mark"><input type="checkbox" disabled={locked} checked={!!d.draft.checks[key]} onChange={() => d.toggle(key)} /><span><span class="sr">{WIRD_NAME[wird]}، صفحة </span>{pageLabel(p)}</span></label>
+              <label class="mark"><input type="checkbox" disabled={locked} checked={!!d.draft.checks[key]} onChange={() => mark(key)} /><span><span class="sr">{WIRD_NAME[wird]}، صفحة </span>{pageLabel(p)}</span></label>
               {target && <span class="mini">
                 <button type="button" class="round" disabled={locked || n === 0} aria-label={`أنقص تكرار صفحة ${pageLabel(p)}`} onClick={() => d.count(key, -1)}>−</button>
                 <span class="mini-n">{num(n)} من {num(target)}</span>
@@ -115,9 +120,9 @@ function HifzSheet({ today, d, locked }: { today: TodayData; d: DraftApi; locked
   const set = (name: string, on: boolean) => { if (!!d.draft.checks[name] !== on) d.toggle(name); };
   const choose = (k: HifzKind) => { set(kindKey(num_, 'weak'), k === 'weak'); set(kindKey(num_, 'strong'), k === 'strong'); setSession(1); };
   const tap = (by: 1 | -1) => {
-    const next = d.count(sessionKey(key, now), by);
-    // Reaching the number marks the box, as pressing it would.
-    if (by === 1 && !next.checks[wirdKey('hifz')] && pages.every((p) => repeated(next, pageKey(p)))) d.toggle(wirdKey('hifz'));
+    const before = pages.every((p) => repeated(d.draft, pageKey(p))), next = d.count(sessionKey(key, now), by);
+    // Reaching the number marks the box, as pressing it would; going back below it unmarks it.
+    if (boxFlips(before, pages.every((p) => repeated(next, pageKey(p))), !!next.checks[wirdKey('hifz')])) d.toggle(wirdKey('hifz'));
   };
   return (
     <>
