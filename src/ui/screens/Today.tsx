@@ -1,6 +1,7 @@
 import type * as preact from 'preact';
 import { Export } from './Settings';
 import { RecordSheet } from './Recorder';
+import { TafsirSheet } from './Tafsir';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { surahsOn } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
@@ -163,7 +164,7 @@ function Step({ n, icon, title, sub, on, box, disabled, onOpen, empty, badge }:
 }
 
 function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: DraftApi; locked: boolean }) {
-  const [open, setOpen] = useState<WirdKind | null>(null), [recording, setRecording] = useState(false);
+  const [open, setOpen] = useState<WirdKind | null>(null), [recording, setRecording] = useState(false), [tafsir, setTafsir] = useState(false);
   const pages = groupPages(asItems(today.hifz)), hasHifz = pages.length > 0;
   const hifzDone = today.doneAt.hifz !== undefined, excused = today.excuseAt !== null && !hifzDone;
   const itemsOf = (k: WirdKind): ReviewItem[] => (k === 'review' ? today.review : asItems(today[k]));
@@ -190,7 +191,7 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
                 {pages.some((p) => p.part !== 'full') && <span class="hint">قف عند أقرب نهاية آية لوسط الصفحة.</span>}
               </>} />
             {HIFZ_STEPS.map((x) => <Step key={x.id} n={++n} icon={STEP_ICON[x.id]!} title={x.label} sub={x.hint} on={hifzDone || !!d.draft.checks[stepKey(x.id)]}
-              disabled={locked || hifzDone} box={() => d.toggle(stepKey(x.id))} onOpen={x.id === 'record' ? () => setRecording(true) : undefined} />)}
+              disabled={locked || hifzDone} box={() => d.toggle(stepKey(x.id))} onOpen={x.id === 'record' ? () => setRecording(true) : x.id === 'tafsir' ? () => setTafsir(true) : undefined} />)}
             {wird('hifz', 'تكرار الوجه غيبًا')}
           </>
         ) : wird('hifz', 'الحفظ')}
@@ -200,6 +201,7 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
       </ol>
       {recording && <RecordSheet day={today.day} pages={[...new Set(today.hifz.map((u) => Math.ceil(u / 2)))]}
         onRecorded={() => { if (!d.draft.checks[stepKey('record')]) d.toggle(stepKey('record')); }} onClose={() => setRecording(false)} />}
+      {tafsir && <TafsirSheet pages={[...new Set(today.hifz.map((u) => Math.ceil(u / 2)))]} onClose={() => setTafsir(false)} />}
       {open && (
         <Dialog sheet title={open === 'hifz' ? `الحفظ، الوجه ${pages.map(pageLabel).join('، ')}` : `${WIRD_NAME[open]} (${amount(itemsOf(open))})`} onClose={() => setOpen(null)}>
           {open === 'hifz' ? <HifzSheet today={today} d={d} locked={locked || hifzDone} /> : <Marks wird={open} items={itemsOf(open)} d={d} locked={locked} />}

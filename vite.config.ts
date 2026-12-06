@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 
-const PUBLIC_FILES = ['icon.svg', 'manifest.webmanifest'];
+const PUBLIC_FILES = ['icon.svg', 'manifest.webmanifest', 'tafsir/muyassar.json'];
 
 /** Puts the list of built files, and a hash of it, into the service worker. */
 function precache(): Plugin {
