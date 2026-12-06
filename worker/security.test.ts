@@ -19,6 +19,8 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/excuses/end', { id: 'x' }], ['POST', '/api/undo', { day: D }], ['POST', '/api/name', { name: 'n' }], ['POST', '/api/strong-rabt', { days: 20 }], ['POST', '/api/review-days', { days: 7 }],
   ['POST', '/api/admin/invite', { email: 'z@x.test', action: 'add', reason: 'r' }], ['POST', '/api/admin/user', { userId: 'x', action: 'suspend', reason: 'r' }],
   ['POST', '/api/admin/cancel', { userId: 'x', day: D, reason: 'r' }], ['POST', '/api/admin/publish', { kind: 'hijri', value: 0, reason: 'r' }],
+  ['POST', '/api/admin/role', { userId: 'x', role: 'both', reason: 'r' }],
+  ['POST', '/api/admin/supervise', { studentId: 'x', supervisorId: 'y', action: 'link', reason: 'r' }],
   ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
 ];
 const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export', '/api/excuses', '/api/stats', '/api/page?n=1'];

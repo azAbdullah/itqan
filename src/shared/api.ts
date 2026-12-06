@@ -49,7 +49,9 @@ export interface LegacyRow {
 
 /** A summary the server computes; the admin never sees the wirds themselves. */
 export interface AdminUser {
-  id: string; name: string; email: string; isAdmin: boolean; state: AccountState;
+  id: string; name: string; email: string; isAdmin: boolean; state: AccountState; role: Role;
+  /** Who follows this account now, invited or set by the admin. */
+  supervisors: Link[];
   lastDay: Day | null; lastVerdict: LogVerdict | null; lastActivity: number | null;
   misses: Day[]; chancesLeft: number; suspendedSince: Day | null; memorizedPages: number;
 }
@@ -94,10 +96,28 @@ export type ReviewDays = 6 | 7;
 
 export type AccountState = 'setup' | 'active' | 'suspended' | 'awaiting_approval' | 'revoked';
 
+/** Set by the admin only. A supervisor alone has no wird of their own. */
+export type Role = 'student' | 'supervisor' | 'both';
+/** A live link between a student and a follower, seen from the other side. */
+export interface Link { id: string; name: string; by: 'admin' | 'student'; status: 'pending' | 'active' }
+/** A one-way note from a follower, shown until the student marks it read. */
+export interface Note { id: number; from: string; text: string; at: number }
+/** GET /api/supervision: both sides of the account's links. */
+export interface Supervision {
+  /** Followers see the written reason of an excuse only when the student allows it. */
+  shareReasons: boolean;
+  /** Who follows me, and whom I invited but who has not answered. */
+  supervisors: Link[];
+  /** Unread notes to me. */
+  notes: Note[];
+  /** Students who invited me and wait for my answer. */
+  invitations: Link[];
+}
+
 export interface Me {
   serverNow: number;
   csrf: string;
-  name: string; email: string; isAdmin: boolean;
+  name: string; email: string; isAdmin: boolean; role: Role;
   /** Days in rabt for old strong pages (default 30, like every other page). */
   strongRabt: StrongRabt;
   /** Days of a review cycle (6 like Tikrar, or 7), from the next cycle. */
@@ -152,7 +172,8 @@ export interface LogDay {
 }
 
 export type ErrorCode = 'unauthenticated' | 'not_invited' | 'forbidden' | 'bad_request'
-  | 'suspended' | 'closed' | 'excuse_not_allowed' | 'not_complete' | 'focus_locked' | 'conflict' | 'rate_limited' | 'name_limit' | 'amount_limit' | 'too_large' | 'server';
+  | 'suspended' | 'closed' | 'excuse_not_allowed' | 'not_complete' | 'focus_locked' | 'conflict' | 'rate_limited' | 'name_limit' | 'amount_limit' | 'too_large' | 'server'
+  | 'not_found' | 'has_wird' | 'note_limit';
 export interface ApiError { error: ErrorCode }
 
 /**

@@ -786,7 +786,7 @@ export class UserState {
     return {
       serverNow: now, csrf, name: this.newName ?? user.name, strongRabt: this.plan.strong_rabt, reviewDays: this.plan.review_days,
       // A week after the last full download (or the account's start), keeping a copy is suggested.
-      exportDue: now - (user.exportedAt ?? user.createdAt) >= EXPORT_EVERY_MS, email: user.email, isAdmin: user.isAdmin, state,
+      exportDue: now - (user.exportedAt ?? user.createdAt) >= EXPORT_EVERY_MS, email: user.email, isAdmin: user.isAdmin, role: user.role, state,
       config: this.configs[this.configs.length - 1]?.config ?? null,
       today: state === 'active' ? this.today(now) : null,
       misses: s.misses, chancesLeft: s.chancesLeft, suspendedSince: s.suspendedSince,

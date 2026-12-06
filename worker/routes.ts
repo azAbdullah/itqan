@@ -10,6 +10,7 @@ import { cityById } from './cities';
 import { HttpError, json, sha256, type Deps, type Env } from './env';
 import { pageHistory, stats } from './stats';
 import { isRetryable, parseDay, toExcuse, UserState, type DayRecord, type ExcuseRecord } from './state';
+import * as supervision from './supervision';
 
 const CITY_INTERVAL = 7 * 86_400_000;
 const LOG_PAGE = 30;
@@ -45,6 +46,8 @@ export const ENDPOINTS: Endpoint[] = [
       // Everyone starts from nothing memorized (owner's decision, Dec 4); only the admin may bring pages in.
       // TEST_PRIOR exists only in the tests' environment, where scenarios start from known pages.
       if (prior.length && !user.isAdmin && env.TEST_PRIOR !== 'allow') throw new HttpError('bad_request');
+      // A follower only has no wird of their own.
+      if (!supervision.studies(user.role)) throw new HttpError('bad_request');
       return s.setup(parseConfig(b.config), prior, now);
     },
   },
@@ -132,6 +135,11 @@ export const ENDPOINTS: Endpoint[] = [
   { method: 'POST', path: '/api/admin/user', states: EVERYONE, admin: true, keyed: true, fields: ['userId', 'action', 'reason'], handle: admin.user },
   { method: 'POST', path: '/api/admin/cancel', states: EVERYONE, admin: true, keyed: true, fields: ['userId', 'day', 'reason'], handle: admin.cancelMiss },
   { method: 'POST', path: '/api/admin/publish', states: EVERYONE, admin: true, keyed: true, fields: ['kind', 'value', 'reason'], handle: admin.publish },
+  { method: 'POST', path: '/api/admin/role', states: EVERYONE, admin: true, keyed: true, fields: ['userId', 'role', 'reason'], handle: supervision.setRole },
+  {
+    method: 'POST', path: '/api/admin/supervise', states: EVERYONE, admin: true, keyed: true,
+    fields: ['studentId', 'supervisorId', 'action', 'reason'], handle: supervision.supervise,
+  },
 ];
 
 function CONFIG_FIELDS(): string[] {

@@ -1,4 +1,4 @@
-import type { AccountState } from '../src/shared/api';
+import type { AccountState, Role } from '../src/shared/api';
 import { cookie, devLoginAllowed, HttpError, sameText, sha256, type Env } from './env';
 
 /** The single place every API request passes through, in the order of the plan's rules. */
@@ -8,7 +8,7 @@ const MAX_BODY = 16 * 1024;
 
 export interface User {
   id: string; sub: string; email: string; name: string; nameChanges: number[]; exportedAt: number | null; createdAt: number; inviteEmail: string | null;
-  isAdmin: boolean; revoked: boolean;
+  isAdmin: boolean; revoked: boolean; role: Role;
 }
 export interface Session { user: User; csrf: string; tokenHash: string }
 
@@ -36,7 +36,7 @@ export const csrfOf = (token: string): Promise<string> => sha256(`csrf:${token}`
 
 interface SessionRow {
   user_id: string; sub: string; email: string; name: string; name_changes: string; exported_at: number | null; created_at: number; invite_email: string | null;
-  invite: string | null; revoked_at: number | null;
+  invite: string | null; revoked_at: number | null; role: Role;
 }
 
 export async function readSession(request: Request, env: Env, now: number): Promise<Session | null> {
@@ -44,7 +44,7 @@ export async function readSession(request: Request, env: Env, now: number): Prom
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const tokenHash = await sha256(token);
   const row = await env.DB.prepare(
-    `SELECT u.id AS user_id, u.sub, u.email, u.name, u.name_changes, u.exported_at, u.created_at, u.invite_email, i.email AS invite, i.revoked_at
+    `SELECT u.id AS user_id, u.sub, u.email, u.name, u.name_changes, u.exported_at, u.created_at, u.invite_email, u.role, i.email AS invite, i.revoked_at
      FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN invites i ON i.email = u.invite_email
      WHERE s.token_hash = ? AND s.expires_at > ?`).bind(tokenHash, now).first<SessionRow>();
   if (!row) return null;
@@ -55,7 +55,7 @@ export async function readSession(request: Request, env: Env, now: number): Prom
     tokenHash, csrf: await csrfOf(token),
     user: {
       id: row.user_id, sub: row.sub, email: row.email, name: row.name, nameChanges: JSON.parse(row.name_changes) as number[], exportedAt: row.exported_at, createdAt: row.created_at, inviteEmail: row.invite_email,
-      isAdmin, revoked: !isAdmin && (row.invite === null || row.revoked_at !== null),
+      isAdmin, revoked: !isAdmin && (row.invite === null || row.revoked_at !== null), role: row.role,
     },
   };
 }

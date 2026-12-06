@@ -1,23 +1,24 @@
 import { programDay } from '../src/domain/clock';
 import type { Day } from '../src/domain/dates';
 import { standing } from '../src/domain/standing';
-import type { AdminOverview, AdminUser, Config, LogVerdict } from '../src/shared/api';
+import type { AdminOverview, AdminUser, Config, LogVerdict, Role } from '../src/shared/api';
 import type { Authorized } from './authorize';
 import { HttpError, json, sha256, type Env } from './env';
 import { isRetryable, monthOf, placeOf, toStanding, UserState, type EventRecord } from './state';
+import { followersOf } from './supervision';
 
 type Body = Record<string, unknown>;
 type Statements = D1PreparedStatement[];
 
 interface UserRow {
-  id: string; email: string; name: string; sub: string; created_at: number; memorized_count: number; pledge_for: Day | null;
+  id: string; email: string; name: string; sub: string; created_at: number; memorized_count: number; pledge_for: Day | null; role: Role;
   revoked: number; config: string | null; last_day: Day | null; last_verdict: LogVerdict | null; last_at: number | null;
 }
 
 /** One query per table, not per user: D1 limits the queries of one request. */
 export async function overview(env: Env, _auth: Authorized, _url: URL, now: number): Promise<Response> {
   const [users, events, invites, notes, pledges, settings, actions] = (await env.DB.batch<unknown>([
-    env.DB.prepare(`SELECT u.id, u.email, u.name, u.sub, u.created_at, p.memorized_count, p.pledge_for,
+    env.DB.prepare(`SELECT u.id, u.email, u.name, u.sub, u.created_at, u.role, p.memorized_count, p.pledge_for,
         (u.sub IS NOT ?1 AND (i.email IS NULL OR i.revoked_at IS NOT NULL)) AS revoked,
         (SELECT config FROM configs c WHERE c.user_id = u.id ORDER BY effective_day DESC LIMIT 1) AS config,
         (SELECT day FROM days d WHERE d.user_id = u.id AND verdict IS NOT NULL ORDER BY day DESC LIMIT 1) AS last_day,
@@ -33,6 +34,7 @@ export async function overview(env: Env, _auth: Authorized, _url: URL, now: numb
     env.DB.prepare(`SELECT value FROM settings WHERE key = 'hijri_shift'`),
     env.DB.prepare('SELECT at, action, target_id, reason, data FROM admin_actions ORDER BY id DESC LIMIT 50'),
   ])).map((r) => r.results);
+  const followers = await followersOf(env);
   const raw = Number((settings![0] as { value: string } | undefined)?.value ?? 0);
   const shift: -1 | 0 | 1 = raw === 1 || raw === -1 ? raw : 0;
   const byUser = new Map<string, EventRecord[]>();
@@ -46,7 +48,7 @@ export async function overview(env: Env, _auth: Authorized, _url: URL, now: numb
     const s = day ? standing(toStanding(byUser.get(u.id) ?? []), day, (d) => monthOf(d, shift)) : null;
     const since = s?.suspendedSince ?? null;
     return {
-      id: u.id, name: u.name, email: u.email, isAdmin: u.sub === env.ADMIN_SUB,
+      id: u.id, name: u.name, email: u.email, isAdmin: u.sub === env.ADMIN_SUB, role: u.role, supervisors: followers.get(u.id) ?? [],
       state: u.revoked ? 'revoked' : !day ? 'setup' : since === null ? 'active' : u.pledge_for === since ? 'awaiting_approval' : 'suspended',
       lastDay: u.last_day, lastVerdict: u.last_verdict, lastActivity: u.last_at,
       misses: s?.misses ?? [], chancesLeft: s?.chancesLeft ?? 0, suspendedSince: since, memorizedPages: u.memorized_count / 2,
@@ -65,20 +67,20 @@ export async function overview(env: Env, _auth: Authorized, _url: URL, now: numb
   return json(body);
 }
 
-const text = (value: unknown, max: number): string => {
+export const text = (value: unknown, max: number): string => {
   if (typeof value !== 'string') throw new HttpError('bad_request');
   const t = value.trim();
   if (!t || t.length > max) throw new HttpError('bad_request');
   return t;
 };
 
-function audit(env: Env, auth: Authorized, now: number, action: string, target: string | null, data: unknown = {}): D1PreparedStatement {
+export function audit(env: Env, auth: Authorized, now: number, action: string, target: string | null, data: unknown = {}): D1PreparedStatement {
   return env.DB.prepare('INSERT INTO admin_actions (at, admin_id, target_id, action, reason, data) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(now, auth.session.user.id, target, action, text(auth.body.reason, 300), JSON.stringify(data));
 }
 
 /** A repeated key is answered as the first time, without acting again. */
-async function once(env: Env, auth: Authorized, path: string, now: number, act: (remember: D1PreparedStatement) => Promise<void>): Promise<Response> {
+export async function once(env: Env, auth: Authorized, path: string, now: number, act: (remember: D1PreparedStatement) => Promise<void>): Promise<Response> {
   const hash = await sha256(JSON.stringify([path, auth.body])), id = auth.session.user.id;
   const old = await env.DB.prepare('SELECT request_hash FROM idempotency WHERE user_id = ? AND key = ?').bind(id, auth.key).first<{ request_hash: string }>();
   if (old) {
