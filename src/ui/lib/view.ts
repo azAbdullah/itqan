@@ -97,7 +97,7 @@ export const missLevel = (chancesLeft: number): 0 | 1 | 2 | 3 | 4 =>
 export type Tab = 'today' | 'log' | 'amount' | 'students' | 'more';
 export type Phase = 'loading' | 'signin' | 'error' | 'ready';
 export type Screen =
-  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' | 'stats' | 'guide' | 'recordings' }
+  | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' | 'stats' | 'guide' | 'recordings' | 'recitations' }
   | { name: 'day'; day: string }
   | { name: 'news' }
   | { name: 'role' }
@@ -105,7 +105,7 @@ export type Screen =
   | { name: 'student'; id: string };
 
 export const tabOf = (s: Screen): Tab | null =>
-  s.name === 'students' || s.name === 'student' ? 'students' : s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' || s.name === 'admin' || s.name === 'recordings' ? 'more' : s.name === 'amount' ? 'amount'
+  s.name === 'students' || s.name === 'student' ? 'students' : s.name === 'log' || s.name === 'day' ? 'log' : s.name === 'settings' || s.name === 'admin' || s.name === 'recordings' || s.name === 'recitations' ? 'more' : s.name === 'amount' ? 'amount'
     : s.name === 'today' || s.name === 'excuses' || s.name === 'stats' || s.name === 'suspended' || s.name === 'awaiting' ? 'today' : null;
 
 export function screenFor(phase: Phase, me: Me | null, hash: string, guideSeen = true, newsSeen = true): Screen {
@@ -138,6 +138,7 @@ export function screenFor(phase: Phase, me: Me | null, hash: string, guideSeen =
   if (me.state === 'active' && hash === '#/excuses') return { name: 'excuses' };
   if (hash === '#/stats') return { name: 'stats' };
   if (hash === '#/recordings') return { name: 'recordings' };
+  if (hash === '#/recitations') return { name: 'recitations' };
   if (me.state === 'suspended') return { name: 'suspended' };
   if (me.state === 'awaiting_approval') return { name: 'awaiting' };
   return me.today ? { name: 'today' } : { name: 'error' };

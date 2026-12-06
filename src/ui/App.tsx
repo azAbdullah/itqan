@@ -12,6 +12,7 @@ import { Amount, Settings } from './screens/Settings';
 import { NameScreen } from './screens/Name';
 import { Stats } from './screens/Stats';
 import { Recordings } from './screens/Recorder';
+import { Recitations } from './screens/Recitations';
 import { Guide, GUIDE_KEY } from './screens/Guide';
 import { NEWS_ID, NEWS_KEY, WhatsNew } from './screens/WhatsNew';
 import { RoleChoice } from './screens/RoleChoice';
@@ -71,6 +72,7 @@ function More({ onClose }: { onClose: () => void }) {
       <div class="tiles">
         <a class="tile" href="#/settings" onClick={onClose}><span class="disc"><Icon name="gear" /></span>الإعدادات</a>
         <a class="tile" href="#/recordings" onClick={onClose}><span class="disc"><Icon name="mic" /></span>تسجيلاتي</a>
+        <a class="tile" href="#/recitations" onClick={onClose}><span class="disc"><Icon name="headphones" /></span>التلاوات</a>
         <a class="tile" href="#/guide" onClick={onClose}><span class="disc"><Icon name="info" /></span>كيف يعمل إتقان</a>
         {me.state === 'active' && <a class="tile" href="#/excuses" onClick={onClose}><span class="disc"><Icon name="calendar" /></span>الأعذار</a>}
         <button type="button" class="tile" onClick={() => { chooseTheme(store.deps.local, dark ? 'light' : 'dark'); onClose(); }}><span class="disc"><Icon name={dark ? 'sun' : 'moon'} /></span>{dark ? 'الوضع النهاري' : 'الوضع الليلي'}</button>
@@ -110,6 +112,7 @@ export function App() {
       case 'excuses': return <Excuses me={me!} />;
       case 'stats': return <Stats me={me!} />;
       case 'recordings': return <Recordings />;
+      case 'recitations': return <Recitations />;
       case 'role': return <RoleChoice me={me!} />;
       case 'news': return <WhatsNew onDone={() => setNewsSeen(true)} />;
       case 'guide': return <Guide first={hash !== '#/guide'} onDone={() => { setGuideSeen(true); setNewsSeen(true); }} />;

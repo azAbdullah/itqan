@@ -564,7 +564,9 @@ describe('responses', () => {
     for (const r of [await w.request('/'), await w.request('/api/me'), await w.request('/auth/nothing'), await w.request('/api/cities'), await w.request('/auth/login')]) {
       const csp = r.headers.get('Content-Security-Policy')!;
       expect(csp).toContain(`default-src 'none'`);
-      expect(csp).not.toMatch(/unsafe|\*|https?:/);
+      // One outside origin, for reading only: Muhammad Ayyub's ayah files, downloaded to the device (owner, Dec 6).
+      expect(csp).toContain(`connect-src 'self' https://everyayah.com;`);
+      expect(csp.replace(' https://everyayah.com;', ';')).not.toMatch(/unsafe|\*|https?:/);
       expect(r.headers.get('X-Frame-Options')).toBe('DENY');
       // The microphone only for this site (recordings stay on the device); camera and location never.
       expect(r.headers.get('Permissions-Policy')).toBe('camera=(), microphone=(self), geolocation=(), payment=()');

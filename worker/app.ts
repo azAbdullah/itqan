@@ -7,7 +7,7 @@ import { isRetryable, UserState } from './state';
 const CSP = [
   `default-src 'none'`, `script-src 'self'`, `style-src 'self'`, `img-src 'self' data:`, `font-src 'self'`,
   // Recordings play from blob: URLs made on the device; they are never fetched from anywhere.
-  `media-src blob:`, `connect-src 'self'`, `manifest-src 'self'`, `worker-src 'self'`, `base-uri 'none'`, `form-action 'self'`,
+  `media-src blob:`, `connect-src 'self' https://everyayah.com`, `manifest-src 'self'`, `worker-src 'self'`, `base-uri 'none'`, `form-action 'self'`,
   `frame-ancestors 'none'`,
 ].join('; ');
 
