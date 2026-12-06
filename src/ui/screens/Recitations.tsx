@@ -24,7 +24,7 @@ export function Recitations() {
     <>
       <Title sub="محمد أيوب">التلاوات</Title>
       {error && <Note tone="bad"><p>{error}</p></Note>}
-      {stored && <ul class="history">{SURAHS.map((s) => {
+      {stored && <ul class="surahs">{SURAHS.map((s) => {
         const pages = surahPages(s.number), have = pages.filter((p) => stored.has(p));
         const bytes = have.reduce((t, p) => t + stored.get(p)!, 0), all = have.length === pages.length;
         return (

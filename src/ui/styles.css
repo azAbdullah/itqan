@@ -304,6 +304,7 @@ body, .card, .inset, .step-body, .step-n, .disc, .topbar, .tabs { transition: ba
 .m-rabt { background: var(--done); border-color: var(--done); }
 .m-review { background: var(--confirm); border-color: var(--confirm); }
 .history { max-height: 14rem; overflow: auto; font-size: .85rem; }
+.surahs { font-size: .85rem; }
 .periods { font-size: .8rem; }
 .periods td:last-child { text-align: start; white-space: nowrap; }
 .bar { inline-size: 3.5rem; block-size: .55rem; margin-inline-end: .3rem; vertical-align: middle; accent-color: var(--done); }
