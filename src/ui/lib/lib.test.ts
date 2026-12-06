@@ -305,3 +305,13 @@ describe('the summary of an update', () => {
     expect(tabOf({ name: 'news' })).toBeNull();
   });
 });
+
+describe('the first choice', () => {
+  it('comes after the name and before the guide, once, and never for an older server', () => {
+    expect(screenFor('ready', me({ roleChosen: false, state: 'setup', today: null }), '', false)).toEqual({ name: 'role' });
+    expect(screenFor('ready', me({ roleChosen: false }), '#/log')).toEqual({ name: 'role' });
+    expect(screenFor('ready', me({ roleChosen: false, name: '' }), '')).toEqual({ name: 'name' });
+    expect(screenFor('ready', me({ roleChosen: true, state: 'setup', today: null }), '', false)).toEqual({ name: 'guide' });
+    expect(screenFor('ready', me(), '')).toEqual({ name: 'today' });
+  });
+});

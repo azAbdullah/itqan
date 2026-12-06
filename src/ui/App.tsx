@@ -14,6 +14,7 @@ import { Stats } from './screens/Stats';
 import { Recordings } from './screens/Recorder';
 import { Guide, GUIDE_KEY } from './screens/Guide';
 import { NEWS_ID, NEWS_KEY, WhatsNew } from './screens/WhatsNew';
+import { RoleChoice } from './screens/RoleChoice';
 import { Setup } from './screens/Setup';
 import { Student, Students } from './screens/Students';
 import { Today } from './screens/Today';
@@ -109,6 +110,7 @@ export function App() {
       case 'excuses': return <Excuses me={me!} />;
       case 'stats': return <Stats me={me!} />;
       case 'recordings': return <Recordings />;
+      case 'role': return <RoleChoice me={me!} />;
       case 'news': return <WhatsNew onDone={() => setNewsSeen(true)} />;
       case 'guide': return <Guide first={hash !== '#/guide'} onDone={() => { setGuideSeen(true); setNewsSeen(true); }} />;
       case 'settings': return <Settings me={me!} />;

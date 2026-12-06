@@ -100,6 +100,7 @@ export type Screen =
   | { name: 'loading' | 'signin' | 'error' | 'setup' | 'today' | 'suspended' | 'awaiting' | 'revoked' | 'log' | 'settings' | 'admin' | 'amount' | 'excuses' | 'name' | 'stats' | 'guide' | 'recordings' }
   | { name: 'day'; day: string }
   | { name: 'news' }
+  | { name: 'role' }
   | { name: 'students' }
   | { name: 'student'; id: string };
 
@@ -112,6 +113,8 @@ export function screenFor(phase: Phase, me: Me | null, hash: string, guideSeen =
   if (!me) return { name: 'loading' };
   // Nothing opens before the user writes a name; Google's is never taken.
   if (me.name === '' && me.state !== 'revoked') return { name: 'name' };
+  // Then, once, what the account is; an older server says nothing and is never asked.
+  if (me.roleChosen === false && me.state !== 'revoked') return { name: 'role' };
   // A new account reads how it works once, after its name and before the setup; a follower only has no wird to read about.
   if ((me.state === 'setup' && !guideSeen && me.role !== 'supervisor') || hash === '#/guide') return { name: 'guide' };
   // The summary of an update, once per device, to an account that has a wird running.

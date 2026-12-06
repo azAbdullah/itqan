@@ -137,6 +137,7 @@ export const ENDPOINTS: Endpoint[] = [
   { method: 'GET', path: '/api/students/page', states: READERS, query: ['id', 'n'], handle: studentPage },
   { method: 'GET', path: '/api/students/notes', states: READERS, query: ['id'], handle: supervision.sentNotes },
   { method: 'GET', path: '/api/supervision', states: READERS, handle: supervision.overviewOf },
+  { method: 'POST', path: '/api/role', states: READERS, keyed: true, fields: ['role'], handle: supervision.chooseRole },
   { method: 'POST', path: '/api/supervisors/invite', states: READERS, keyed: true, fields: ['email'], handle: supervision.invite },
   { method: 'POST', path: '/api/supervisors/cancel', states: READERS, keyed: true, fields: ['supervisorId'], handle: supervision.cancel },
   { method: 'POST', path: '/api/supervision/answer', states: READERS, keyed: true, fields: ['studentId', 'accept'], handle: supervision.answer },

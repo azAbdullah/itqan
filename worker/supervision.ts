@@ -40,12 +40,11 @@ const endLinks = (env: Env, column: 'student_id' | 'supervisor_id', id: string, 
 export const setRole = (env: Env, auth: Authorized, url: URL, now: number): Promise<Response> => once(env, auth, url.pathname, now, async (remember) => {
   const id = text(auth.body.userId, 64), role = auth.body.role as Role;
   if (!ROLES.includes(role)) throw new HttpError('bad_request');
-  const row = await env.DB.prepare(`SELECT role, EXISTS (SELECT 1 FROM configs WHERE user_id = ?1) AS has_wird FROM users WHERE id = ?1`)
-    .bind(id).first<{ role: Role; has_wird: number }>();
+  const row = await env.DB.prepare('SELECT role FROM users WHERE id = ?').bind(id).first<{ role: Role }>();
   if (!row) throw new HttpError('bad_request');
-  if (row.role === role) throw new HttpError('conflict');
-  if (role === 'supervisor' && row.has_wird) throw new HttpError('has_wird');
-  const statements = [env.DB.prepare('UPDATE users SET role = ? WHERE id = ?').bind(role, id)];
+  // Follower only is picked once, at signup; no account comes back to it (owner, Dec 6).
+  if (row.role === role || role === 'supervisor') throw new HttpError('conflict');
+  const statements = [env.DB.prepare('UPDATE users SET role = ?, role_chosen_at = ifnull(role_chosen_at, ?) WHERE id = ?').bind(role, now, id)];
   if (!follows(role)) statements.push(endLinks(env, 'supervisor_id', id, now));
   await env.DB.batch([...statements, audit(env, auth, now, 'role', id, { role }), remember]);
 });
@@ -244,3 +243,16 @@ export async function sentNotes(env: Env, auth: Authorized, url: URL): Promise<R
       WHERE supervisor_id = ? AND student_id = ? ORDER BY id DESC LIMIT 100`).bind(auth.session.user.id, studentId).all<SentNote>();
   return json({ notes: results });
 }
+
+/**
+ * POST /api/role {role}: the account picks what it is, once (owner, Dec 6); later only the admin changes it.
+ * An account that already has a wird picks between student and both.
+ */
+export const chooseRole = (env: Env, auth: Authorized, url: URL, now: number): Promise<Response> => once(env, auth, url.pathname, now, async (remember) => {
+  const me = auth.session.user, role = auth.body.role as Role;
+  if (!ROLES.includes(role)) throw new HttpError('bad_request');
+  if (me.roleChosen) throw new HttpError('conflict');
+  const wird = await env.DB.prepare('SELECT 1 FROM configs WHERE user_id = ? LIMIT 1').bind(me.id).first();
+  if (role === 'supervisor' && wird) throw new HttpError('has_wird');
+  await env.DB.batch([env.DB.prepare('UPDATE users SET role = ?, role_chosen_at = ? WHERE id = ? AND role_chosen_at IS NULL').bind(role, now, me.id), remember]);
+});

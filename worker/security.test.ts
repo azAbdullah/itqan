@@ -23,7 +23,7 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/admin/supervise', { studentId: 'x', supervisorId: 'y', action: 'link', reason: 'r' }],
   ['POST', '/api/supervisors/invite', { email: 'z@x.test' }], ['POST', '/api/supervisors/cancel', { supervisorId: 'x' }],
   ['POST', '/api/supervision/answer', { studentId: 'x', accept: true }], ['POST', '/api/share-reasons', { share: true }],
-  ['POST', '/api/notes', { studentId: 'x', text: 'n' }], ['POST', '/api/notes/read', { id: 1 }],
+  ['POST', '/api/notes', { studentId: 'x', text: 'n' }], ['POST', '/api/notes/read', { id: 1 }], ['POST', '/api/role', { role: 'both' }],
   ['POST', '/api/import', { config: CONFIG, source: 'test', rows: [] }], ['POST', '/api/pledge', { version: 1 }],
 ];
 const READS = ['/api/me', '/api/log', '/api/legacy', '/api/export', '/api/excuses', '/api/stats', '/api/page?n=1', '/api/students', '/api/supervision'];

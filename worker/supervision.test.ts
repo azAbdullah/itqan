@@ -15,47 +15,55 @@ async function three() {
     const row = w.sql('SELECT role FROM users WHERE id = ?', sup.id)[0];
     return requireSupervises(w.env, { id: sup.id, role: row.role } as User, student.id).then(() => true, (e: { code: string }) => e.code);
   };
-  return { w, boss, omar, abu, role, link, reads };
+  const pick = (who: Client, r: string) => who.post('/api/role', { role: r });
+  return { w, boss, omar, abu, role, pick, link, reads };
 }
 
 describe('roles, set by the admin', () => {
   it('every account starts as a student; the admin alone changes it', async () => {
     const { omar, abu, role } = await three();
     expect((await omar.me()).role).toBe('student');
-    expect((await omar.post('/api/admin/role', { userId: abu.id, role: 'supervisor', reason: 'x' })).body).toEqual({ error: 'forbidden' });
-    expect((await role(abu, 'supervisor')).status).toBe(200);
-    expect((await abu.me()).role).toBe('supervisor');
-    expect((await role(abu, 'supervisor')).body).toEqual({ error: 'conflict' });
+    expect((await omar.post('/api/admin/role', { userId: abu.id, role: 'both', reason: 'x' })).body).toEqual({ error: 'forbidden' });
+    expect((await role(abu, 'both')).status).toBe(200);
+    expect((await abu.me()).role).toBe('both');
+    expect((await role(abu, 'both')).body).toEqual({ error: 'conflict' });
     expect((await role(abu, 'pilot')).body).toEqual({ error: 'bad_request' });
   });
 
-  it('an account with a wird cannot become a follower only, but may be both', async () => {
-    const { omar, role } = await three();
-    expect((await role(omar, 'supervisor')).body).toEqual({ error: 'has_wird' });
+  it('the admin never makes an account follower only; a follower may become both or student', async () => {
+    const { omar, abu, role, pick } = await three();
+    expect((await role(abu, 'supervisor')).body).toEqual({ error: 'conflict' });
+    expect((await role(omar, 'supervisor')).body).toEqual({ error: 'conflict' });
+    await pick(abu, 'supervisor');
+    expect((await role(abu, 'both')).status).toBe(200);
+    expect((await role(abu, 'supervisor')).body).toEqual({ error: 'conflict' });
+    expect((await role(abu, 'student')).status).toBe(200);
+    expect((await role(abu, 'supervisor')).body).toEqual({ error: 'conflict' });
+    expect((await abu.me()).role).toBe('student');
     expect((await role(omar, 'both')).status).toBe(200);
     expect((await omar.me()).role).toBe('both');
   });
 
   it('a follower only has no wird: setup is refused', async () => {
-    const { abu, role } = await three();
-    await role(abu, 'supervisor');
+    const { abu, role, pick } = await three();
+    await pick(abu, 'supervisor');
     expect((await abu.post('/api/setup', { config: CONFIG, prior: [] })).body).toEqual({ error: 'bad_request' });
     expect((await abu.me()).state).toBe('setup');
   });
 
   it('every change is in the audit log with its reason', async () => {
     const { w, abu, role } = await three();
-    await role(abu, 'supervisor');
+    await role(abu, 'both');
     expect(w.sql(`SELECT action, target_id, reason, data FROM admin_actions WHERE action = 'role'`))
-      .toEqual([{ action: 'role', target_id: abu.id, reason: 'متابعة', data: '{"role":"supervisor"}' }]);
+      .toEqual([{ action: 'role', target_id: abu.id, reason: 'متابعة', data: '{"role":"both"}' }]);
   });
 });
 
 describe('links set by the admin', () => {
   it('start at once, and only a follower can follow and only a student be followed', async () => {
-    const { omar, abu, role, link, reads } = await three();
+    const { omar, abu, link, reads, pick } = await three();
     expect((await link(omar, abu)).body).toEqual({ error: 'conflict' }); // abu is still a student
-    await role(abu, 'supervisor');
+    await pick(abu, 'supervisor');
     expect((await link(abu, omar)).body).toEqual({ error: 'conflict' }); // a follower only is not followed
     expect((await link(omar, abu)).status).toBe(200);
     expect(await reads(abu, omar)).toBe(true);
@@ -64,8 +72,8 @@ describe('links set by the admin', () => {
   });
 
   it('end with unlink, and the follower then sees nothing; the old row stays', async () => {
-    const { w, omar, abu, role, link, reads } = await three();
-    await role(abu, 'supervisor');
+    const { w, omar, abu, role, link, reads, pick } = await three();
+    await pick(abu, 'supervisor');
     await link(omar, abu);
     expect((await link(omar, abu, 'unlink')).status).toBe(200);
     expect(await reads(abu, omar)).toBe('not_found');
@@ -74,8 +82,8 @@ describe('links set by the admin', () => {
   });
 
   it('end when the follower is made a student again', async () => {
-    const { omar, abu, role, link, reads } = await three();
-    await role(abu, 'supervisor');
+    const { omar, abu, role, link, reads, pick } = await three();
+    await pick(abu, 'supervisor');
     await link(omar, abu);
     await role(abu, 'student');
     expect(await reads(abu, omar)).toBe('not_found');
@@ -84,9 +92,9 @@ describe('links set by the admin', () => {
   });
 
   it('show in the admin overview with the role', async () => {
-    const { boss, omar, abu, role, link } = await three();
+    const { boss, omar, abu, link, pick } = await three();
     await abu.post('/api/name', { name: 'أبو أحمد' });
-    await role(abu, 'supervisor');
+    await pick(abu, 'supervisor');
     await link(omar, abu);
     const o = (await boss.get('/api/admin/overview')).body as AdminOverview;
     expect(o.users.find((u) => u.id === omar.id)).toMatchObject({ role: 'student', supervisors: [{ id: abu.id, name: 'أبو أحمد', by: 'admin', status: 'active' }] });
@@ -102,8 +110,8 @@ describe('the guard', () => {
   });
 
   it('a pending link reads nothing', async () => {
-    const { w, omar, abu, role, reads } = await three();
-    await role(abu, 'supervisor');
+    const { w, omar, abu, role, reads, pick } = await three();
+    await pick(abu, 'supervisor');
     w.sql(`INSERT INTO supervision (student_id, supervisor_id, by, status, created_at) VALUES (?, ?, 'student', 'pending', 1)`, omar.id, abu.id);
     expect(await reads(abu, omar)).toBe('not_found');
   });
@@ -132,7 +140,7 @@ describe('the database keeps the history', () => {
 describe('what a follower reads', () => {
   async function linked() {
     const t = await three();
-    await t.role(t.abu, 'supervisor');
+    await t.pick(t.abu, 'supervisor');
     await t.link(t.omar, t.abu);
     return t;
   }
@@ -200,7 +208,7 @@ describe('what a follower reads', () => {
 describe('the student invites, the follower answers', () => {
   async function ready() {
     const t = await three();
-    await t.role(t.abu, 'supervisor');
+    await t.pick(t.abu, 'supervisor');
     return t;
   }
   const sup = async (c: Client) => (await c.get('/api/supervision')).body;
@@ -255,7 +263,7 @@ describe('the student invites, the follower answers', () => {
 describe('reasons and notes', () => {
   async function linked() {
     const t = await three();
-    await t.role(t.abu, 'supervisor');
+    await t.pick(t.abu, 'supervisor');
     await t.link(t.omar, t.abu);
     return t;
   }
@@ -297,5 +305,30 @@ describe('reasons and notes', () => {
     await link(omar, abu, 'unlink');
     expect((await abu.post('/api/notes', { studentId: omar.id, text: 'x' })).body).toEqual({ error: 'not_found' });
     expect((await abu.get(`/api/students/notes?id=${omar.id}`)).body).toEqual({ error: 'not_found' });
+  });
+});
+
+describe('the account picks what it is, once', () => {
+  it('a new account picks any of the three; after that only the admin changes it', async () => {
+    const { abu, role } = await three();
+    expect((await abu.me()).roleChosen).toBe(false);
+    expect((await abu.post('/api/role', { role: 'supervisor' })).status).toBe(200);
+    expect(await abu.me()).toMatchObject({ role: 'supervisor', roleChosen: true });
+    expect((await abu.post('/api/role', { role: 'student' })).body).toEqual({ error: 'conflict' });
+    expect((await role(abu, 'both')).status).toBe(200);
+  });
+
+  it('an account with a wird picks student or both, never follower only', async () => {
+    const { omar } = await three();
+    expect((await omar.post('/api/role', { role: 'supervisor' })).body).toEqual({ error: 'has_wird' });
+    expect((await omar.post('/api/role', { role: 'both' })).status).toBe(200);
+    expect(await omar.me()).toMatchObject({ role: 'both', roleChosen: true });
+  });
+
+  it("the admin's change counts as chosen", async () => {
+    const { abu, role } = await three();
+    await role(abu, 'both');
+    expect((await abu.me()).roleChosen).toBe(true);
+    expect((await abu.post('/api/role', { role: 'both' })).body).toEqual({ error: 'conflict' });
   });
 });

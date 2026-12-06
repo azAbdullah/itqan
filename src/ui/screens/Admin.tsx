@@ -90,7 +90,7 @@ export function Admin({ me }: { me: Me }) {
                 e.currentTarget.value = u.role;
                 ask({ title: `جعل ${u.name || u.email} «${ROLE[role]}»؟`, path: '/api/admin/role', body: { userId: u.id, role }, done: 'تغيّر النوع.' });
               }}>
-                {(Object.keys(ROLE) as Role[]).map((r) => <option key={r} value={r}>{ROLE[r]}</option>)}
+                {(Object.keys(ROLE) as Role[]).filter((r) => r !== 'supervisor' || u.role === 'supervisor').map((r) => <option key={r} value={r}>{ROLE[r]}</option>)}
               </select>)}
             </Field>
             {u.role !== 'supervisor' && <>

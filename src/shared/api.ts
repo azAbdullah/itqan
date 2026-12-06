@@ -131,6 +131,8 @@ export interface Me {
   serverNow: number;
   csrf: string;
   name: string; email: string; isAdmin: boolean; role: Role;
+  /** False until the account picks what it is, once; then only the admin changes it. */
+  roleChosen?: boolean;
   /** Days in rabt for old strong pages (default 30, like every other page). */
   strongRabt: StrongRabt;
   /** Days of a review cycle (6 like Tikrar, or 7), from the next cycle. */
