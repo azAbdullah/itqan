@@ -5,11 +5,12 @@ import { duration, num, timeIn } from '../lib/format';
 import { call } from '../lib/http';
 import { lastSeven, studentNow } from '../lib/students';
 import { VERDICT_NAME } from '../lib/view';
+import { Invitations, NoteBox } from './Followers';
 import { DayCard, useLog } from './Log';
 import { StatsCards, type Owner } from './Stats';
 
 /** The followed students, read once per visit to the screen. */
-function useStudents(): StudentSummary[] | null | 'failed' {
+function useStudents(round = 0): StudentSummary[] | null | 'failed' {
   const { store } = useApp();
   const [list, setList] = useState<StudentSummary[] | null | 'failed'>(null);
   useEffect(() => {
@@ -18,7 +19,7 @@ function useStudents(): StudentSummary[] | null | 'failed' {
       if (live) setList(r.kind === 'ok' ? (r.data as { students: StudentSummary[] }).students : 'failed');
     });
     return () => { live = false; };
-  }, [store]);
+  }, [store, round]);
   return list;
 }
 
@@ -58,10 +59,13 @@ function Card({ st }: { st: StudentSummary }) {
 }
 
 export function Students() {
-  const list = useStudents();
+  const { s } = useApp();
+  const [round, setRound] = useState(0);
+  const list = useStudents(round);
   return (
     <>
       <Title sub="من يسمح لك بمتابعته">طلابي</Title>
+      {s.me && <Invitations me={s.me} onChange={() => setRound((n) => n + 1)} />}
       {list === null ? <p class="center" role="status">جارٍ التحميل…</p>
         : list === 'failed' ? <Note tone="bad"><p>تعذّرت القراءة من الخادم.</p></Note>
         : list.length === 0 ? <Note tone="plain"><p>لا تتابع أحدًا بعد. حين يدعوك طالب تظهر دعوته هنا، أو يربطك المدير به.</p></Note>
@@ -101,6 +105,7 @@ export function Student({ id }: { id: string }) {
         <p>الفرص الباقية هذا الشهر {num(st.chancesLeft)}، والسلسلة {num(st.streak)} يومًا.</p>
       </section>
       <StatsCards owner={owner} statsPath={`/api/students/stats?id=${q}`} pagePath={(n) => `/api/students/page?id=${q}&n=${n}`} />
+      {s.me && <NoteBox me={s.me} studentId={id} />}
       <StudentLog id={id} timeZone={st.timeZone} />
     </>
   );

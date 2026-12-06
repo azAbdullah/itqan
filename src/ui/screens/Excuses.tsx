@@ -4,6 +4,7 @@ import type { Excuse, ExcuseKind, Me } from '../../shared/api';
 import { Button, Dialog, Field, Icon, Note, Title, useApp } from '../components';
 import { dayName, num } from '../lib/format';
 import { call } from '../lib/http';
+import { useSupervision } from '../lib/supervision';
 
 export const EXCUSE_NAME: Record<ExcuseKind, string> = { illness: 'مرض', travel: 'سفر', exams: 'اختبارات', other: 'أخرى' };
 const KINDS = Object.keys(EXCUSE_NAME) as ExcuseKind[];
@@ -19,6 +20,7 @@ function Form({ me, first, onClose }: { me: Me; first: Day; onClose: () => void 
   const ok = kind !== '' && from >= first && to >= from && details.trim() !== '';
   const days = ok ? Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1 : 0;
   void me;
+  const shared = useSupervision(store).data?.shareReasons === true;
   return (
     <Dialog title="معلومات عذر التوقف" onClose={onClose} sheet>
       <Field label="سبب التوقف">{(p) => (
@@ -31,7 +33,7 @@ function Form({ me, first, onClose }: { me: Me; first: Day; onClose: () => void 
         <Field label="من اليوم">{(p) => <input {...p} type="date" min={first} value={from} onInput={(e) => { const v = e.currentTarget.value; setFrom(v); if (to < v) setTo(v); }} />}</Field>
         <Field label="إلى اليوم">{(p) => <input {...p} type="date" min={from} value={to} onInput={(e) => setTo(e.currentTarget.value)} />}</Field>
       </div>
-      <Field label="تفاصيل سبب التوقف" hint="تُحفظ في سجلك، ولا تظهر في لوحة الأدمن.">{(p) => <textarea {...p} rows={2} maxLength={280} value={details} onInput={(e) => setDetails(e.currentTarget.value)} />}</Field>
+      <Field label="تفاصيل سبب التوقف" hint={`تُحفظ في سجلك، ولا تظهر في لوحة الأدمن.${shared ? ' يراه متابعوك.' : ''}`}>{(p) => <textarea {...p} rows={2} maxLength={280} value={details} onInput={(e) => setDetails(e.currentTarget.value)} />}</Field>
       <Note tone="warn"><p>يُرفع ورد الحفظ وحده{days > 1 ? ` (${num(days)} أيام)` : ''}. تكرار الأمس والربط والمراجعة و«إتمام» تبقى مطلوبة كل يوم بمهلتها، ونقصها تفريط.</p></Note>
       <Button kind="main" busy={s.busy === 'excuses'} disabled={!ok || !store.canWrite}
         onClick={async () => { if (kind && await store.write({ type: 'excuses', from, to, kind, details: details.replace(/\s+/g, ' ').trim() })) onClose(); }}>حفظ</Button>

@@ -13,6 +13,7 @@ import { KIND_NAME, kindsText } from '../lib/view';
 import { amount, asItems, cityDate, cityTime, dateTime, dayName, duration, formatRanges, groupPages, hijriDate, num, pageKey, pageLabel, time } from '../lib/format';
 import { userId } from '../lib/storage';
 import { missLevel, todayView, WIRD_NAME, WIRD_ORDER } from '../lib/view';
+import { NotesCard } from './Followers';
 import { leftText, shownName } from './FocusCard';
 
 /** Asks the server at the boundary; this clock only decides when to ask. */
@@ -384,6 +385,7 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
     <div class={grace ? 'grace' : ''}>
       <div class={grace ? '' : 'sr'}><Title sub={dayName(today.day)}>{grace ? 'استدراك يوم أمس' : 'ورد اليوم'}</Title></div>
       {earlier && <Result {...earlier} nextFajr={today.fajr} />}
+      <NotesCard me={me} />
       {grace && (
         <Note tone="warn" icon="redo">
           <strong>هذه صفحة استدراك ليوم لم يكتمل قبل الفجر.</strong>

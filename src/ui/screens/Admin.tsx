@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { AccountState, AdminOverview, AdminUser, Me } from '../../shared/api';
+import type { AccountState, AdminOverview, AdminUser, Me, Role } from '../../shared/api';
 import { Button, Dialog, Field, Note, Title, useApp, Verdict } from '../components';
 import { dateTime, dayName, num } from '../lib/format';
 import { call, message } from '../lib/http';
@@ -7,7 +7,9 @@ import { call, message } from '../lib/http';
 const STATE: Record<AccountState, string> = {
   setup: 'لم يبدأ', active: 'نشط', suspended: 'موقوف', awaiting_approval: 'تعهّد وينتظر موافقتك', revoked: 'دعوته ملغاة',
 };
+const ROLE: Record<Role, string> = { student: 'حافظ', supervisor: 'متابع فقط', both: 'الاثنين' };
 const ACTION: Record<string, string> = {
+  role: 'تغيير النوع', supervise_link: 'ربط متابع', supervise_unlink: 'فك متابع',
   invite_add: 'دعوة', invite_revoke: 'إلغاء دعوة', invite_restore: 'إعادة دعوة', suspend: 'توقيف', reopen: 'فتح حساب',
   cancel_miss: 'إلغاء تفريط', publish_announcement: 'إعلان', publish_pledge: 'نص التعهد', publish_hijri: 'تعديل الشهر الهجري',
 };
@@ -82,6 +84,32 @@ export function Admin({ me }: { me: Me }) {
                 ))}
               </ul>
             )}
+            <Field label="النوع">{(p) => (
+              <select {...p} value={u.role} disabled={off} onChange={(e) => {
+                const role = e.currentTarget.value as Role;
+                e.currentTarget.value = u.role;
+                ask({ title: `جعل ${u.name || u.email} «${ROLE[role]}»؟`, path: '/api/admin/role', body: { userId: u.id, role }, done: 'تغيّر النوع.' });
+              }}>
+                {(Object.keys(ROLE) as Role[]).map((r) => <option key={r} value={r}>{ROLE[r]}</option>)}
+              </select>)}
+            </Field>
+            {u.role !== 'supervisor' && <>
+              {u.supervisors.length > 0 && <ul class="plain">{u.supervisors.map((l) => (
+                <li key={l.id} class="row between"><span>يتابعه {l.name || 'بلا اسم'} <span class="hint">{l.by === 'admin' ? 'بقرارك' : l.status === 'pending' ? 'دعوة لم تُقبل' : 'بدعوة منه'}</span></span>
+                  <Button disabled={off} onClick={() => ask({ title: `فك متابعة ${l.name || 'المتابع'} لـ ${u.name || u.email}؟`, path: '/api/admin/supervise', body: { studentId: u.id, supervisorId: l.id, action: 'unlink' }, done: 'انتهت المتابعة.' })}>فك</Button></li>
+              ))}</ul>}
+              <Field label="ربط متابع">{(p) => (
+                <select {...p} value="" disabled={off} onChange={(e) => {
+                  const sup = data.users.find((x) => x.id === e.currentTarget.value);
+                  e.currentTarget.value = '';
+                  if (sup) ask({ title: `ربط ${sup.name || sup.email} متابعًا لـ ${u.name || u.email}؟`, path: '/api/admin/supervise', body: { studentId: u.id, supervisorId: sup.id, action: 'link' }, done: 'رُبط المتابع.' });
+                }}>
+                  <option value="">اختر متابعًا</option>
+                  {data.users.filter((x) => x.role !== 'student' && x.id !== u.id && !u.supervisors.some((l) => l.id === x.id && l.status === 'active'))
+                    .map((x) => <option key={x.id} value={x.id}>{x.name || x.email}</option>)}
+                </select>)}
+              </Field>
+            </>}
             <div class="row">
               {(u.state === 'suspended' || u.state === 'awaiting_approval') && <Button kind="main" disabled={off} onClick={() => onUser(u, 'reopen')}>{u.state === 'awaiting_approval' ? 'موافقة وفتح' : 'فتح دون تعهد'}</Button>}
               {u.state === 'active' && <Button kind="danger" disabled={off} onClick={() => onUser(u, 'suspend')}>توقيف</Button>}
