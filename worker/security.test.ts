@@ -14,6 +14,7 @@ const LOCAL = { APP_ORIGIN: 'http://localhost:8787', DEV_LOGIN: 'allow-localhost
 const WRITES: [string, string, object][] = [
   ['POST', '/api/setup', { config: CONFIG, prior: [] }], ['POST', '/api/config', CONFIG],
   ['POST', '/api/done', { day: D, wird: 'hifz' }], ['POST', '/api/excuse', { day: D, reason: 'سفر' }],
+  ['POST', '/api/reading', { daily: 2, min: 1 }], ['POST', '/api/reading-excuse', { day: D, reason: 'سفر' }],
   ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }], ['POST', '/api/rest', { extend: true }],
   ['POST', '/api/finish', { day: D, hifz: true, target: 40 }], ['POST', '/api/excuses', { from: D, to: D, kind: 'travel', details: 'سفر' }],
   ['POST', '/api/excuses/end', { id: 'x' }], ['POST', '/api/undo', { day: D }], ['POST', '/api/name', { name: 'n' }], ['POST', '/api/strong-rabt', { days: 20 }], ['POST', '/api/review-days', { days: 7 }],

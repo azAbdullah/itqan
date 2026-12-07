@@ -2,7 +2,7 @@ import type { Bounds } from './clock';
 import type { Assignment } from './wird';
 
 export type WirdKind = keyof Assignment;
-export const WIRDS: WirdKind[] = ['repeat', 'rabt', 'review', 'hifz'];
+export const WIRDS: WirdKind[] = ['repeat', 'rabt', 'review', 'hifz', 'reading'];
 export type Verdict = 'open' | 'grace' | 'done' | 'caught_up' | 'excused' | 'missed';
 
 /** Server times only. Without completedAt the day is never complete. */
@@ -12,7 +12,7 @@ export interface Progress {
   completedAt?: number;
 }
 
-export const required = (a: Assignment): WirdKind[] => WIRDS.filter((k) => a[k].length > 0);
+export const required = (a: Assignment): WirdKind[] => WIRDS.filter((k) => (a[k]?.length ?? 0) > 0);
 
 const doneBy = (kinds: WirdKind[], p: Progress, t: number): boolean =>
   kinds.every((k) => p.doneAt[k] !== undefined && p.doneAt[k]! <= t);
@@ -47,6 +47,14 @@ export function canComplete(a: Assignment, p: Progress, b: Bounds, now: number):
 export function canExcuse(a: Assignment, p: Progress, b: Bounds, now: number): boolean {
   return isOpen(a, p, b, now) && a.hifz.length > 0 && p.doneAt.hifz === undefined &&
     p.excuseAt === undefined;
+}
+
+/**
+ * The reading excuse brings today's reading down to the minimum; it is taken once, before the reading is marked,
+ * and only when it leaves less to read (owner, Dec 7).
+ */
+export function canReadingExcuse(a: Assignment, p: Progress, b: Bounds, now: number, min: number): boolean {
+  return isOpen(a, p, b, now) && (a.reading?.length ?? 0) > min && p.doneAt.reading === undefined;
 }
 
 /**

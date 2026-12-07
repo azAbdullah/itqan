@@ -1,5 +1,6 @@
 import { addDays, type Day } from './dates';
 import { focusPages, type Focus } from './quran';
+import type { ReadingPart } from './reading';
 
 /** Half a mushaf page: page p is units 2p-1 and 2p (604-page Madani mushaf). */
 export type Unit = number;
@@ -14,7 +15,8 @@ export const pageOf = (unit: Unit): number => Math.ceil(unit / 2);
 /** A page two ahzab share is read only up to, or only from, the surah boundary. */
 export interface ReviewItem { unit: Unit; segment?: 'before' | 'after' }
 
-export interface Assignment { repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[] }
+/** reading is there only while the student has the reading wird on; older days have none. */
+export interface Assignment { repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[]; reading?: ReadingPart[] }
 
 /** Even parts are fixed for the whole cycle. */
 export type Cycle = { kind: 'even'; next: number; parts: Unit[][] } | { kind: 'tahzib'; next: number };

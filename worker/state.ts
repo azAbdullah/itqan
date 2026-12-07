@@ -2,7 +2,8 @@ import { boundsOf, hijriMonth, programDay, type Bounds, type Place } from '../sr
 import { addDays, daysBetween, type Day } from '../src/domain/dates';
 import { focusPages, type Focus } from '../src/domain/quran';
 import { LONG_SUSPENSION_DAYS, REST_DAYS, standing, type Standing, type StandingEvent } from '../src/domain/standing';
-import { canComplete, canExcuse, judge, required, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
+import { canComplete, canExcuse, canReadingExcuse, judge, required, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
+import { afterReading, coveredPages, readingFor, requiredReading, type ReadingPart } from '../src/domain/reading';
 import { freshAssignment, memorize, nextHifz, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
 import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzKind, HifzOn, HifzTarget, LegacyRow, LogVerdict, Me, RestState, ReviewDays, StrongRabt, Today } from '../src/shared/api';
 import type { User } from './authorize';
@@ -30,12 +31,18 @@ export interface DayRow {
   hifzKinds: HifzKind[] | null;
   /** When the student's device saw each wird marked «تم»; reported, not the server's clock. */
   reportedAt?: Partial<Record<WirdKind, number>>;
+  /** The reading excuse: when, why, and the minimum it left; and the quarters read beyond the wird. */
+  readingExcuseAt?: number | null;
+  readingExcuseReason?: string | null;
+  readingMin?: number | null;
+  readingExtra?: number;
 }
 
 export interface DayRecord {
   day: Day; start_at: number | null; fajr_at: number | null; dhuhr_at: number | null; is_repeat: number;
   assignment: string; done_at: string; excuse_at: number | null; excuse_reason: string | null; completed_at: number | null;
   verdict: LogVerdict | null; closed_at: number | null; hifz_target: HifzTarget | null; hifz_kinds: string | null; reported_at?: string;
+  reading_excuse_at?: number | null; reading_excuse_reason?: string | null; reading_min?: number | null; reading_extra?: number;
 }
 export interface ExcuseRecord {
   id: string; from_day: Day; to_day: Day; last_day: Day; kind: ExcuseKind; details: string; ended_at: number | null;
@@ -45,11 +52,12 @@ interface PlanRecord {
   city_changed_at: number | null; pledge_for: Day | null; next_due: number | null;
   focus: string | null; focus_started: number; focus_left: number; next_focus: string | null; half_page: number | null;
   rest_until: Day | null; restart_on: Day | null; excuses: string; undo: string | null; strong_rabt: StrongRabt; review_days: ReviewDays;
+  reading_daily: number; reading_min: number; reading_next: number;
 }
 /** The plan as it was before a day was completed. */
 interface Undo {
   day: Day; memorized_count: number; pending_repeat: string; focus: string | null; focus_started: number;
-  focus_left: number; next_focus: string | null; half_page: number | null; units: Unit[]; nextAfter?: string | null;
+  focus_left: number; next_focus: string | null; half_page: number | null; units: Unit[]; nextAfter?: string | null; readingNext?: number;
 }
 export interface EventRecord { kind: string; day: Day }
 type EventKind = 'setup' | 'config' | 'done' | 'excused' | 'completed' | 'missed' | 'suspension_started' | 'pledged'
@@ -92,6 +100,8 @@ export function parseDay(r: DayRecord): DayRow {
     excuseAt: r.excuse_at, excuseReason: r.excuse_reason, completedAt: r.completed_at, verdict: r.verdict, closedAt: r.closed_at,
     hifzTarget: r.hifz_target, hifzKinds: r.hifz_kinds === null || r.hifz_kinds === undefined ? null : JSON.parse(r.hifz_kinds) as HifzKind[],
     reportedAt: r.reported_at ? JSON.parse(r.reported_at) as Partial<Record<WirdKind, number>> : {},
+    readingExcuseAt: r.reading_excuse_at ?? null, readingExcuseReason: r.reading_excuse_reason ?? null,
+    readingMin: r.reading_min ?? null, readingExtra: r.reading_extra ?? 0,
   };
 }
 
@@ -280,6 +290,8 @@ export class UserState {
       this.plan.pending_repeat = JSON.stringify([...fresh.plan.pendingRepeat]);
       this.plan.cycle = JSON.stringify(fresh.plan.cycle);
     }
+    // Unread reading comes again from the same quarter; read reading has already moved the pointer on.
+    assignment = this.withReading(assignment);
     const bounds = boundsOf(day, this.place(day));
     const excuse = assignment.hifz.length ? this.excuses.find((e) => e.from <= day && day <= e.last) : undefined;
     return {
@@ -323,6 +335,49 @@ export class UserState {
   private record(at: number, kind: EventKind, day: Day, data: unknown = {}): void {
     this.newEvents.push({ at, kind, day, data });
     this.dirty = true;
+  }
+
+  // --- the reading wird ---
+
+  /** The day's wirds with today's reading from the pointer, or none while it is off. */
+  private withReading(a: Assignment): Assignment {
+    const { reading: _old, ...rest } = a;
+    const reading = this.plan.reading_daily
+      ? readingFor(this.plan.reading_next, this.plan.reading_daily, coveredPages(rest.rabt, rest.review)) : [];
+    return reading.length ? { ...rest, reading } : rest;
+  }
+
+  /** The quarters the day requires: all of them, or the minimum its reading excuse left. */
+  private readingRequired(row: DayRow): ReadingPart[] {
+    return requiredReading(row.assignment.reading ?? [], row.readingExcuseAt != null ? row.readingMin ?? null : null);
+  }
+
+  /** On, off (0), and the amounts; it reaches the open day at once while its reading is untouched (owner, Dec 7). */
+  async setReading(daily: number, min: number, now: number): Promise<void> {
+    if (daily !== 0 && min > daily) throw new HttpError('bad_request');
+    if (daily === this.plan.reading_daily && min === this.plan.reading_min) return;
+    await this.limitChanges('config', now);
+    this.plan.reading_daily = daily;
+    this.plan.reading_min = min;
+    this.dirty = true;
+    const open = this.last;
+    if (open && open.verdict === null && open.bounds && open.doneAt.reading === undefined && open.readingExcuseAt == null) {
+      open.assignment = this.withReading(open.assignment);
+      this.touch(open);
+    }
+    this.record(now, 'config', open?.day ?? this.programDay(now), { reading: { daily, min } });
+  }
+
+  /** Today's reading goes down to the student's minimum; it needs a reason and uses no monthly chance. */
+  readingExcuse(day: Day, reason: string, now: number): void {
+    const row = this.openRow(day);
+    if (row.readingExcuseAt != null) return;
+    if (!canReadingExcuse(row.assignment, this.progress(row), row.bounds!, now, this.plan.reading_min)) throw new HttpError('excuse_not_allowed');
+    row.readingExcuseAt = now;
+    row.readingExcuseReason = reason;
+    row.readingMin = this.plan.reading_min;
+    this.touch(row);
+    this.record(now, 'excused', day, { reading: true, reason });
   }
 
   // --- plan ---
@@ -541,11 +596,13 @@ export class UserState {
     return this.last;
   }
 
-  async done(day: Day, wird: WirdKind, now: number): Promise<void> {
+  /** extra: quarters read beyond the reading wird; only with it. */
+  async done(day: Day, wird: WirdKind, now: number, extra = 0): Promise<void> {
     const row = this.openRow(day);
-    if (!row.assignment[wird].length) throw new HttpError('bad_request');
+    if (!row.assignment[wird]?.length || (extra !== 0 && wird !== 'reading')) throw new HttpError('bad_request');
     if (row.doneAt[wird] !== undefined) return;
-    this.record(now, 'done', day, { wird });
+    if (wird === 'reading') row.readingExtra = extra;
+    this.record(now, 'done', day, extra ? { wird, extra } : { wird });
     await this.mark(row, wird, now);
   }
 
@@ -553,6 +610,8 @@ export class UserState {
   private async mark(row: DayRow, wird: WirdKind, now: number, strongPages: ReadonlySet<number> = new Set(), onDay?: Day): Promise<void> {
     row.doneAt = { ...row.doneAt, [wird]: now };
     this.touch(row);
+    // Read on any day, even one missed later: the next reading goes on after it (owner, Dec 7).
+    if (wird === 'reading') this.plan.reading_next = afterReading(this.readingRequired(row), row.readingExtra ?? 0, this.plan.reading_next);
     if (wird !== 'hifz') return;
     const on = onDay ?? this.programDay(now);
     const known = await this.memorizedAmong(row.assignment.hifz);
@@ -583,7 +642,7 @@ export class UserState {
     // Each time inside the day so far, and only for a wird the day has. A phone a little ahead of
     // the server (its clock is corrected, not exact) is brought back to now rather than refused.
     for (const [k, t] of Object.entries(times) as [WirdKind, number][]) {
-      const list = k === 'review' ? row.assignment.review : row.assignment[k];
+      const list = row.assignment[k] ?? [];
       if (!list.length || t < row.bounds!.start || t > now + CLOCK_SLACK_MS) throw new HttpError('bad_request');
       times[k] = Math.min(t, now);
     }
@@ -612,7 +671,7 @@ export class UserState {
     const p = this.plan;
     return {
       day, memorized_count: p.memorized_count, pending_repeat: p.pending_repeat, focus: p.focus, focus_started: p.focus_started,
-      focus_left: p.focus_left, next_focus: p.next_focus, half_page: p.half_page, units: [],
+      focus_left: p.focus_left, next_focus: p.next_focus, half_page: p.half_page, units: [], readingNext: p.reading_next,
     };
   }
 
@@ -634,6 +693,8 @@ export class UserState {
       memorized_count: u.memorized_count, pending_repeat: u.pending_repeat, focus: u.focus, focus_started: u.focus_started,
       focus_left: u.focus_left, next_focus: u.next_focus, half_page: u.half_page, undo: null,
     });
+    // Reading marked by complete itself goes back too; one sent earlier with its own tick stays.
+    if (u.readingNext !== undefined && row.doneAt.reading === row.completedAt) p.reading_next = u.readingNext;
     if (asked !== null && this.canChangeFocus()) p.next_focus = asked;
     this.forgotten = u.units;
     for (const unit of u.units) this.memorizedMap?.delete(unit);
@@ -793,6 +854,9 @@ export class UserState {
       doneAt: row.doneAt, excuseAt: row.excuseAt, excuseReason: row.excuseReason,
       canExcuse: open && canExcuse(row.assignment, p, row.bounds, now),
       canComplete: open && canComplete(row.assignment, p, row.bounds, now), canUndo: this.canUndo(now),
+      readingRequired: this.readingRequired(row).length, readingExcuseAt: row.readingExcuseAt ?? null,
+      readingExcuseReason: row.readingExcuseReason ?? null, readingExtra: row.readingExtra ?? 0,
+      canReadingExcuse: open && row.readingExcuseAt == null && canReadingExcuse(row.assignment, p, row.bounds, now, this.plan.reading_min),
     };
   }
 
@@ -801,6 +865,7 @@ export class UserState {
     const stopped = state === 'suspended' || state === 'awaiting_approval';
     return {
       serverNow: now, csrf, name: this.newName ?? user.name, strongRabt: this.plan.strong_rabt, reviewDays: this.plan.review_days,
+      reading: { daily: this.plan.reading_daily, min: this.plan.reading_min, next: this.plan.reading_next },
       // A week after the last full download (or the account's start), keeping a copy is suggested.
       exportDue: now - (user.exportedAt ?? user.createdAt) >= EXPORT_EVERY_MS, email: user.email, isAdmin: user.isAdmin, role: user.role, roleChosen: user.roleChosen, state,
       config: this.configs[this.configs.length - 1]?.config ?? null,
@@ -847,17 +912,21 @@ export class UserState {
     if (this.dirty) {
       batch.push(q(`UPDATE plan_state SET version = version + 1, memorized_count = ?, pending_repeat = ?, cycle = ?,
           city_changed_at = ?, pledge_for = ?, next_due = ?, focus = ?, focus_started = ?, focus_left = ?,
-          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ?, undo = ?, strong_rabt = ?, review_days = ? WHERE user_id = ?`,
+          next_focus = ?, half_page = ?, rest_until = ?, restart_on = ?, undo = ?, strong_rabt = ?, review_days = ?,
+          reading_daily = ?, reading_min = ?, reading_next = ? WHERE user_id = ?`,
         this.plan.memorized_count, this.plan.pending_repeat, this.plan.cycle,
         this.plan.city_changed_at, this.plan.pledge_for, this.nextDue(), this.plan.focus, this.plan.focus_started,
-        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, this.plan.undo, this.plan.strong_rabt, this.plan.review_days, id));
+        this.plan.focus_left, this.plan.next_focus, this.plan.half_page, this.plan.rest_until, this.plan.restart_on, this.plan.undo, this.plan.strong_rabt, this.plan.review_days,
+        this.plan.reading_daily, this.plan.reading_min, this.plan.reading_next, id));
     }
     const row = this.changedDay;
     if (row) {
       batch.push(q(`UPDATE days SET assignment = ?, done_at = ?, excuse_at = ?, excuse_reason = ?, completed_at = ?, verdict = ?, closed_at = ?, hifz_target = ?,
-          hifz_kinds = ?, reported_at = ? WHERE user_id = ? AND day = ?`,
+          hifz_kinds = ?, reported_at = ?, reading_excuse_at = ?, reading_excuse_reason = ?, reading_min = ?, reading_extra = ?
+          WHERE user_id = ? AND day = ?`,
         JSON.stringify(row.assignment), JSON.stringify(row.doneAt), row.excuseAt, row.excuseReason, row.completedAt, row.verdict, row.closedAt, row.hifzTarget,
-        row.hifzKinds === null ? null : JSON.stringify(row.hifzKinds), JSON.stringify(row.reportedAt ?? {}), id, row.day));
+        row.hifzKinds === null ? null : JSON.stringify(row.hifzKinds), JSON.stringify(row.reportedAt ?? {}),
+        row.readingExcuseAt ?? null, row.readingExcuseReason ?? null, row.readingMin ?? null, row.readingExtra ?? 0, id, row.day));
     }
     // One statement per table, however many rows: D1 limits the queries of one invocation.
     if (this.newDays.length) {

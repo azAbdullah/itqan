@@ -1,6 +1,7 @@
 import type { Method } from '../src/domain/clock';
 import type { Day } from '../src/domain/dates';
 import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
+import { MIN_READING, QUARTER_COUNT, requiredReading } from '../src/domain/reading';
 import { lateExcuse, WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
 import { DAILY_UNITS, STRONG_RABT, type AccountState, type HifzKind, type StrongRabt, type Config, type DailyUnits, type ExcuseKind, type HifzTarget, type LegacyRow, type LogDay, type LogVerdict, type PriorRange } from '../src/shared/api';
@@ -65,8 +66,16 @@ export const ENDPOINTS: Endpoint[] = [
     action: (s, b, now) => s.changeConfig(parseConfig(b), now, CITY_INTERVAL),
   },
   {
-    method: 'POST', path: '/api/done', states: ['active'], fields: ['day', 'wird'], keyed: true,
-    action: (s, b, now) => s.done(parseDayField(b.day), parseWird(b.wird), now),
+    method: 'POST', path: '/api/done', states: ['active'], fields: ['day', 'wird'], optional: ['extra'], keyed: true,
+    action: (s, b, now) => s.done(parseDayField(b.day), parseWird(b.wird), now, b.extra === undefined ? 0 : integer(b.extra, 0, QUARTER_COUNT)),
+  },
+  {
+    method: 'POST', path: '/api/reading', states: ['active'], fields: ['daily', 'min'], keyed: true,
+    action: (s, b, now) => s.setReading(integer(b.daily, 0, QUARTER_COUNT), integer(b.min, MIN_READING, QUARTER_COUNT), now),
+  },
+  {
+    method: 'POST', path: '/api/reading-excuse', states: ['active'], fields: ['day', 'reason'], keyed: true,
+    action: (s, b, now) => s.readingExcuse(parseDayField(b.day), parseReason(b.reason), now),
   },
   {
     method: 'POST', path: '/api/excuse', states: ['active'], fields: ['day', 'reason'], keyed: true,
@@ -370,7 +379,9 @@ export async function logOf(env: Env, id: string, url: URL, reason: (text: strin
     const d = parseDay(r);
     return {
       day: d.day, verdict: d.verdict as LogVerdict, cancelledMiss: d.verdict === 'missed' && gone.has(d.day),
-      isRepeat: d.isRepeat, ...d.assignment, doneAt: d.doneAt, reportedAt: d.reportedAt ?? {}, excuseAt: d.excuseAt, excuseReason: reason(d.excuseReason), completedAt: d.completedAt,
+      isRepeat: d.isRepeat, ...d.assignment,
+      readingRequired: requiredReading(d.assignment.reading ?? [], d.readingExcuseAt != null ? d.readingMin ?? null : null).length,
+      readingExcuseReason: reason(d.readingExcuseReason ?? null), readingExtra: d.readingExtra ?? 0, doneAt: d.doneAt, reportedAt: d.reportedAt ?? {}, excuseAt: d.excuseAt, excuseReason: reason(d.excuseReason), completedAt: d.completedAt,
       hifzTarget: d.hifzTarget, hifzKinds: d.hifzKinds, lateExcuse: lateExcuse(d.verdict, d.completedAt, d.bounds?.fajr),
     };
   });
@@ -390,7 +401,8 @@ async function exportAll(env: Env, { session }: Authorized, _url: URL, now: numb
     ['days', list('SELECT *, day AS cursor FROM days WHERE user_id = ?1 AND day > ?2 ORDER BY day LIMIT ?3',
       `'day', day, 'start', start_at, 'fajr', fajr_at, 'dhuhr', dhuhr_at, 'isRepeat', is_repeat, 'assignment', json(assignment),
        'doneAt', json(done_at), 'excuseAt', excuse_at, 'excuseReason', excuse_reason, 'completedAt', completed_at, 'verdict', verdict, 'closedAt', closed_at,
-       'hifzTarget', hifz_target, 'hifzKinds', json(hifz_kinds), 'reportedAt', json(reported_at)`)],
+       'hifzTarget', hifz_target, 'hifzKinds', json(hifz_kinds), 'reportedAt', json(reported_at),
+       'readingExcuseAt', reading_excuse_at, 'readingExcuseReason', reading_excuse_reason, 'readingMin', reading_min, 'readingExtra', reading_extra`)],
     ['excuses', list('SELECT *, id AS cursor FROM excuses WHERE user_id = ?1 AND id > ?2 ORDER BY id LIMIT ?3',
       `'id', id, 'from', from_day, 'to', to_day, 'last', last_day, 'kind', kind, 'details', details, 'createdAt', created_at, 'endedAt', ended_at`)],
     ['events', list('SELECT *, id AS cursor FROM events WHERE user_id = ?1 AND id > CAST(?2 AS INTEGER) ORDER BY id LIMIT ?3 * 5',

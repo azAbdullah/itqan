@@ -2,6 +2,7 @@ import type { Day } from '../domain/dates';
 import type { Method } from '../domain/clock';
 import type { Focus } from '../domain/quran';
 import type { Verdict, WirdKind } from '../domain/verdict';
+import type { ReadingPart } from '../domain/reading';
 import type { ReviewItem, Unit } from '../domain/wird';
 
 /**
@@ -29,6 +30,15 @@ export interface Today {
   isRepeat: boolean;
   fajr: number; dhuhr: number;
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
+  /** The reading wird, when it is on; each quarter without the pages its rabt or review has. */
+  reading?: ReadingPart[];
+  /** How many of the reading's quarters are required: all, or the minimum after a reading excuse. */
+  readingRequired: number;
+  readingExcuseAt: number | null;
+  readingExcuseReason: string | null;
+  /** Quarters read beyond the wird, sent with its tick. */
+  readingExtra: number;
+  canReadingExcuse: boolean;
   doneAt: Partial<Record<WirdKind, number>>;
   excuseAt: number | null;
   excuseReason: string | null;
@@ -133,6 +143,8 @@ export interface Me {
   name: string; email: string; isAdmin: boolean; role: Role;
   /** False until the account picks what it is, once; then only the admin changes it. */
   roleChosen?: boolean;
+  /** The reading wird: quarters a day (0 is off), the minimum after a reading excuse, and the next quarter. */
+  reading?: { daily: number; min: number; next: number };
   /** Days in rabt for old strong pages (default 30, like every other page). */
   strongRabt: StrongRabt;
   /** Days of a review cycle (6 like Tikrar, or 7), from the next cycle. */
@@ -177,7 +189,8 @@ export interface PageHistory {
 
 export interface LogDay {
   day: Day; verdict: LogVerdict; cancelledMiss: boolean; isRepeat: boolean;
-  repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[];
+  repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[]; reading?: ReadingPart[];
+  readingRequired: number; readingExcuseReason: string | null; readingExtra: number;
   doneAt: Partial<Record<WirdKind, number>>; excuseAt: number | null; excuseReason: string | null; completedAt: number | null;
   /** When the student's phone saw each wird marked «تم»; sent with «إتمام», empty on older days. */
   reportedAt?: Partial<Record<WirdKind, number>>;
@@ -199,6 +212,8 @@ export interface ApiError { error: ErrorCode }
  * POST   /api/config   Config            -> Me (from the next program day)
  * POST   /api/done     {day, wird}       -> Me (day must be the open one, else closed)
  * POST   /api/excuse   {day, reason}     -> Me (marks hifz excused; does not close the day)
+ * POST   /api/reading  {daily, min}      -> Me (the reading wird in quarters, 0 is off; reaches the open day while its reading is untouched)
+ * POST   /api/reading-excuse {day, reason} -> Me (today's reading down to the minimum)
  * POST   /api/finish   {day, hifz, target} -> Me (records every wird left and closes the day in one call;
  *        hifz is false only on an excused day, target is 30 or 40 with hifz and null without)
  * GET    /api/stats                      -> Stats (week, streaks, every half page's state)
@@ -230,7 +245,11 @@ export interface ApiError { error: ErrorCode }
  * The time of /api/complete decides done or caught_up; a finished day without it is
  * missed at dhuhr. After a catch-up, today in the reply is the new day.
  */
-export interface DoneBody { day: Day; wird: WirdKind }
+/** extra: quarters read beyond the reading wird, only with it. */
+export interface DoneBody { day: Day; wird: WirdKind; extra?: number }
+/** daily 0 turns the reading wird off; min is 1 up to daily. */
+export interface ReadingBody { daily: number; min: number }
+export interface ReadingExcuseBody { day: Day; reason: string }
 export interface ExcuseBody { day: Day; reason: string }
 export interface CompleteBody { day: Day }
 /** When catching up a day with hifz: memorized on the day itself, or only now. */
