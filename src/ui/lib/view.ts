@@ -5,7 +5,7 @@ import type { HifzKind, LogVerdict, Me, Stats, Today } from '../../shared/api';
 export const WIRD_NAME: Record<WirdKind, string> = {
   repeat: 'تكرار الأمس', rabt: 'الربط', review: 'المراجعة', hifz: 'الحفظ', reading: 'القراءة',
 };
-/** The wirds given in pages; the reading, in quarters, is shown apart. */
+/** The wirds given in half pages; the reading, in whole pages, is shown apart. */
 export const WIRD_ORDER: Exclude<WirdKind, 'reading'>[] = ['repeat', 'rabt', 'review', 'hifz'];
 
 export const VERDICT_NAME: Record<LogVerdict, string> = {

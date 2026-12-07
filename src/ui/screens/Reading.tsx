@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
-import { MIN_READING, QUARTER_COUNT, quarterOf, type ReadingPart } from '../../domain/reading';
-import { SURAHS } from '../../domain/quran';
+import { MAX_READING, MIN_READING, readingRuns } from '../../domain/reading';
+import { surahsOn } from '../../domain/quran';
 import type { ReviewItem, Unit } from '../../domain/wird';
 import type { Me } from '../../shared/api';
 import { Button, Dialog, Field, useApp } from '../components';
@@ -8,46 +8,52 @@ import { num } from '../lib/format';
 
 const pageOf = (u: Unit) => Math.ceil(u / 2);
 
-/** «الربع ٢: البقرة ٢٦–٤٣، إلا صفحة ٦ (بالمراجعة)»: the pages left out say where they are read instead. */
-export function partText(part: ReadingPart, rabt: readonly Unit[], review: readonly ReviewItem[]): string {
-  const q = quarterOf(part.quarter), name = (s: number) => SURAHS[s - 1]!.name;
-  const range = q.fromSura === q.toSura ? `${name(q.fromSura)} ${num(q.fromAya)}–${num(q.toAya)}`
-    : `${name(q.fromSura)} ${num(q.fromAya)} – ${name(q.toSura)} ${num(q.toAya)}`;
-  const inRabt = new Set(rabt.map(pageOf));
-  const skip = (part.skip ?? []).map((p) => `صفحة ${num(p)} (${inRabt.has(p) && !review.some((i) => pageOf(i.unit) === p) ? 'بالربط' : 'بالمراجعة'})`);
-  return `الربع ${num(part.quarter)}: ${range}${skip.length ? `، إلا ${skip.join('، ')}` : ''}`;
+/** «من صفحة ٥ إلى ٩ (البقرة)، إلا صفحة ٦ (بالمراجعة)»: the pages passed over say where they are read instead. */
+export function runText(run: { from: number; to: number }, pages: readonly number[], rabt: readonly Unit[], review: readonly ReviewItem[]): string {
+  const all = Array.from({ length: run.to - run.from + 1 }, (_, i) => run.from + i);
+  const suras = [...new Set(all.flatMap(surahsOn))].join('، ');
+  const inReview = new Set(review.map((i) => pageOf(i.unit))), inRabt = new Set(rabt.map(pageOf));
+  const skip = all.filter((p) => !pages.includes(p)).map((p) => `صفحة ${num(p)} (${inRabt.has(p) && !inReview.has(p) ? 'بالربط' : 'بالمراجعة'})`);
+  const range = run.from === run.to ? `صفحة ${num(run.from)}` : `من صفحة ${num(run.from)} إلى ${num(run.to)}`;
+  return `${range} (${suras})${skip.length ? `، إلا ${skip.join('، ')}` : ''}`;
 }
 
 export interface ReadingDay {
-  day: string; reading?: ReadingPart[]; rabt: Unit[]; review: ReviewItem[]; readingRequired?: number;
+  day: string; reading?: number[]; rabt: Unit[]; review: ReviewItem[]; readingRequired?: number;
   readingExcuseReason?: string | null; readingExtra?: number; doneAt: { reading?: number };
 }
 
-/** The required quarters of the day, one line each. */
-export const ReadingList = ({ t }: { t: ReadingDay }) => (
-  <ul class="page-list">{(t.reading ?? []).slice(0, t.readingRequired ?? t.reading?.length).map((p) => <li key={p.quarter}>{partText(p, t.rabt, t.review)}</li>)}</ul>
-);
+/** The required pages of the day, one line for each run of them. */
+export function ReadingList({ t }: { t: ReadingDay }) {
+  const pages = (t.reading ?? []).slice(0, t.readingRequired ?? t.reading?.length);
+  return <ul class="page-list">{readingRuns(pages).map((r) => <li key={r.from}>{runText(r, pages, t.rabt, t.review)}</li>)}</ul>;
+}
 
 /**
- * The reading of today: its quarters, «قرأت» with the quarters read beyond it (sent at once and kept; owner, Dec 7),
+ * The reading of today: its pages, «قرأت» with the pages read beyond it (sent at once and kept; owner, Dec 7),
  * and the reading excuse with its reason.
  */
 export function ReadingSheet({ t, canExcuse, onClose }: { t: ReadingDay; canExcuse: boolean; onClose: () => void }) {
   const { store, s } = useApp();
-  const [extra, setExtra] = useState(0), [asking, setAsking] = useState(false), [reason, setReason] = useState('');
-  const done = t.doneAt.reading !== undefined;
+  const done = t.doneAt.reading !== undefined, saved = t.readingExtra ?? 0;
+  const [extra, setExtra] = useState(saved), [asking, setAsking] = useState(false), [reason, setReason] = useState('');
   const read = async () => { if (await store.write({ type: 'done', day: t.day, wird: 'reading', ...(extra ? { extra } : {}) })) onClose(); };
+  // After «قرأت» the extra only goes up, until the next day opens (owner, Dec 7).
+  const more = async () => { if (await store.write({ type: 'readingExtra', day: t.day, extra })) onClose(); };
   return (
     <Dialog sheet title="القراءة" onClose={onClose}>
       {t.readingExcuseReason && <p>عذر القراءة: {t.readingExcuseReason}</p>}
       <ReadingList t={t} />
-      {done ? <p class="hint">{t.readingExtra ? `سُجّلت القراءة، وزيادة ${num(t.readingExtra)} ربع.` : 'سُجّلت القراءة.'}</p> : (
+      {done && <p class="hint">{saved ? `سُجّلت القراءة، وزيادة ${num(saved)} صفحة.` : 'سُجّلت القراءة.'}</p>}
+      <div class="mini">
+        <button type="button" class="round" disabled={extra <= (done ? saved : 0)} aria-label="أنقص الزيادة" onClick={() => setExtra(extra - 1)}>−</button>
+        <span class="mini-n">زيادة {num(extra)} صفحة</span>
+        <button type="button" class="round" disabled={extra >= MAX_READING} aria-label="زد الزيادة" onClick={() => setExtra(extra + 1)}>+</button>
+      </div>
+      {done ? (
+        <Button kind="main" busy={s.busy === 'readingExtra'} disabled={!store.canWrite || extra <= saved} onClick={() => void more()}>إتمام القراءة</Button>
+      ) : (
         <>
-          <div class="mini">
-            <button type="button" class="round" disabled={extra <= 0} aria-label="أنقص الزيادة" onClick={() => setExtra(extra - 1)}>−</button>
-            <span class="mini-n">زيادة {num(extra)} ربع</span>
-            <button type="button" class="round" disabled={extra >= QUARTER_COUNT} aria-label="زد الزيادة" onClick={() => setExtra(extra + 1)}>+</button>
-          </div>
           <p class="hint">تُرسل «قرأت» إلى الخادم فورًا، ولا تُلغى بعدها.</p>
           <Button kind="main" busy={s.busy === 'done'} disabled={!store.canWrite} onClick={() => void read()}>قرأت</Button>
           {canExcuse && <Button onClick={() => setAsking(true)}>عذر القراءة</Button>}
@@ -69,12 +75,12 @@ export function ReadingSheet({ t, canExcuse, onClose }: { t: ReadingDay; canExcu
   );
 }
 
-/** Settings: the reading wird on or off, its normal amount (no upper limit but the mushaf) and the minimum. */
+/** Settings: the reading wird on or off, its normal amount (up to the whole mushaf) and the minimum. */
 export function ReadingSettings({ me }: { me: Me }) {
   const { store, s } = useApp();
   const now = me.reading ?? { daily: 0, min: MIN_READING, next: 1 };
   const [on, setOn] = useState(now.daily > 0), [daily, setDaily] = useState(Math.max(1, now.daily)), [min, setMin] = useState(now.min);
-  const valid = !on || (daily >= 1 && daily <= QUARTER_COUNT && min >= MIN_READING && min <= daily);
+  const valid = !on || (daily >= 1 && daily <= MAX_READING && min >= MIN_READING && min <= daily);
   const save = () => void store.write({ type: 'reading', daily: on ? daily : 0, min: on ? min : now.min });
   const number = (v: string) => (/^\d+$/.test(v) ? Number(v) : 0);
   return (
@@ -83,8 +89,8 @@ export function ReadingSettings({ me }: { me: Me }) {
       <label class="mark"><input type="checkbox" checked={on} onChange={() => setOn(!on)} /><span>أقرأ وردًا كل يوم</span></label>
       {on && (
         <>
-          <Field label="الورد الطبيعي (أرباع)">{(p) => <input {...p} type="number" inputMode="numeric" min={1} max={QUARTER_COUNT} value={daily} onInput={(e) => setDaily(number(e.currentTarget.value))} />}</Field>
-          <Field label="الحد الأدنى عند العذر (أرباع)">{(p) => <input {...p} type="number" inputMode="numeric" min={1} max={daily || 1} value={min} onInput={(e) => setMin(number(e.currentTarget.value))} />}</Field>
+          <Field label="الورد الطبيعي (صفحات)">{(p) => <input {...p} type="number" inputMode="numeric" min={1} max={MAX_READING} value={daily} onInput={(e) => setDaily(number(e.currentTarget.value))} />}</Field>
+          <Field label="الحد الأدنى عند العذر (صفحات)">{(p) => <input {...p} type="number" inputMode="numeric" min={1} max={daily || 1} value={min} onInput={(e) => setMin(number(e.currentTarget.value))} />}</Field>
         </>
       )}
       <Button kind="main" busy={s.busy === 'reading'} disabled={!valid || !store.canWrite} onClick={save}>حفظ</Button>

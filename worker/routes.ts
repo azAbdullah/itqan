@@ -1,7 +1,7 @@
 import type { Method } from '../src/domain/clock';
 import type { Day } from '../src/domain/dates';
 import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
-import { MIN_READING, QUARTER_COUNT, requiredReading } from '../src/domain/reading';
+import { MAX_READING, MIN_READING, requiredReading } from '../src/domain/reading';
 import { lateExcuse, WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
 import { DAILY_UNITS, STRONG_RABT, type AccountState, type HifzKind, type StrongRabt, type Config, type DailyUnits, type ExcuseKind, type HifzTarget, type LegacyRow, type LogDay, type LogVerdict, type PriorRange } from '../src/shared/api';
@@ -67,11 +67,15 @@ export const ENDPOINTS: Endpoint[] = [
   },
   {
     method: 'POST', path: '/api/done', states: ['active'], fields: ['day', 'wird'], optional: ['extra'], keyed: true,
-    action: (s, b, now) => s.done(parseDayField(b.day), parseWird(b.wird), now, b.extra === undefined ? 0 : integer(b.extra, 0, QUARTER_COUNT)),
+    action: (s, b, now) => s.done(parseDayField(b.day), parseWird(b.wird), now, b.extra === undefined ? 0 : integer(b.extra, 0, MAX_READING)),
   },
   {
     method: 'POST', path: '/api/reading', states: ['active'], fields: ['daily', 'min'], keyed: true,
-    action: (s, b, now) => s.setReading(integer(b.daily, 0, QUARTER_COUNT), integer(b.min, MIN_READING, QUARTER_COUNT), now),
+    action: (s, b, now) => s.setReading(integer(b.daily, 0, MAX_READING), integer(b.min, MIN_READING, MAX_READING), now),
+  },
+  {
+    method: 'POST', path: '/api/reading-extra', states: ['active'], fields: ['day', 'extra'], keyed: true,
+    action: (s, b, now) => s.addReadingExtra(parseDayField(b.day), integer(b.extra, 1, MAX_READING), now),
   },
   {
     method: 'POST', path: '/api/reading-excuse', states: ['active'], fields: ['day', 'reason'], keyed: true,

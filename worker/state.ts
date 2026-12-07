@@ -3,7 +3,7 @@ import { addDays, daysBetween, type Day } from '../src/domain/dates';
 import { focusPages, type Focus } from '../src/domain/quran';
 import { LONG_SUSPENSION_DAYS, REST_DAYS, standing, type Standing, type StandingEvent } from '../src/domain/standing';
 import { canComplete, canExcuse, canReadingExcuse, judge, required, type Progress, type Verdict, type WirdKind } from '../src/domain/verdict';
-import { afterReading, coveredPages, readingFor, requiredReading, type ReadingPart } from '../src/domain/reading';
+import { afterReading, coveredPages, readingFor, readingPages, requiredReading, wrapPage } from '../src/domain/reading';
 import { freshAssignment, memorize, nextHifz, repeatAssignment, pageOf, type Assignment, type Cycle, type Plan, type Unit } from '../src/domain/wird';
 import type { AccountState, Config, Excuse, ExcuseKind, FocusState, HifzKind, HifzOn, HifzTarget, LegacyRow, LogVerdict, Me, RestState, ReviewDays, StrongRabt, Today } from '../src/shared/api';
 import type { User } from './authorize';
@@ -31,7 +31,7 @@ export interface DayRow {
   hifzKinds: HifzKind[] | null;
   /** When the student's device saw each wird marked «تم»; reported, not the server's clock. */
   reportedAt?: Partial<Record<WirdKind, number>>;
-  /** The reading excuse: when, why, and the minimum it left; and the quarters read beyond the wird. */
+  /** The reading excuse: when, why, and the minimum it left; and the pages read beyond the wird. */
   readingExcuseAt?: number | null;
   readingExcuseReason?: string | null;
   readingMin?: number | null;
@@ -94,7 +94,7 @@ export function placeOf(config: Config): Place {
 
 export function parseDay(r: DayRecord): DayRow {
   return {
-    day: r.day, isRepeat: r.is_repeat === 1, assignment: JSON.parse(r.assignment), doneAt: JSON.parse(r.done_at),
+    day: r.day, isRepeat: r.is_repeat === 1, assignment: parseAssignment(r.assignment), doneAt: JSON.parse(r.done_at),
     bounds: r.start_at === null || r.fajr_at === null || r.dhuhr_at === null ? null
       : { start: r.start_at, fajr: r.fajr_at, dhuhr: r.dhuhr_at },
     excuseAt: r.excuse_at, excuseReason: r.excuse_reason, completedAt: r.completed_at, verdict: r.verdict, closedAt: r.closed_at,
@@ -103,6 +103,13 @@ export function parseDay(r: DayRecord): DayRow {
     readingExcuseAt: r.reading_excuse_at ?? null, readingExcuseReason: r.reading_excuse_reason ?? null,
     readingMin: r.reading_min ?? null, readingExtra: r.reading_extra ?? 0,
   };
+}
+
+/** A day of the first version kept its reading in quarters: it is left out (owner, Dec 7: pages instead). */
+function parseAssignment(text: string): Assignment {
+  const a = JSON.parse(text) as Assignment & { reading?: unknown };
+  const { reading, ...rest } = a, pages = readingPages(reading);
+  return pages ? { ...rest, reading: pages } : rest;
 }
 
 export function isRetryable(e: unknown): boolean {
@@ -223,6 +230,12 @@ export class UserState {
   /** Closes every expired day and opens the current one. Requests and the cron share it. */
   async settle(now: number): Promise<void> {
     if (!this.configs.length) return;
+    // An open day whose reading was in quarters (or none) while the wird is on gets its pages, once.
+    const open = this.last;
+    if (open && open.verdict === null && open.bounds && !open.assignment.reading && open.doneAt.reading === undefined && this.plan.reading_daily) {
+      const withPages = this.withReading(open.assignment);
+      if (withPages.reading) { open.assignment = withPages; this.touch(open); }
+    }
     let today: Day | null = null;
     while (this.stepsLeft > 0) {
       const last = this.last;
@@ -290,7 +303,7 @@ export class UserState {
       this.plan.pending_repeat = JSON.stringify([...fresh.plan.pendingRepeat]);
       this.plan.cycle = JSON.stringify(fresh.plan.cycle);
     }
-    // Unread reading comes again from the same quarter; read reading has already moved the pointer on.
+    // Unread reading comes again from the same page; read reading has already moved the pointer on.
     assignment = this.withReading(assignment);
     const bounds = boundsOf(day, this.place(day));
     const excuse = assignment.hifz.length ? this.excuses.find((e) => e.from <= day && day <= e.last) : undefined;
@@ -347,8 +360,8 @@ export class UserState {
     return reading.length ? { ...rest, reading } : rest;
   }
 
-  /** The quarters the day requires: all of them, or the minimum its reading excuse left. */
-  private readingRequired(row: DayRow): ReadingPart[] {
+  /** The pages the day requires: all of them, or the minimum its reading excuse left. */
+  private readingRequired(row: DayRow): number[] {
     return requiredReading(row.assignment.reading ?? [], row.readingExcuseAt != null ? row.readingMin ?? null : null);
   }
 
@@ -366,6 +379,22 @@ export class UserState {
       this.touch(open);
     }
     this.record(now, 'config', open?.day ?? this.programDay(now), { reading: { daily, min } });
+  }
+
+  /**
+   * More pages read after the reading was recorded: the extra only goes up, and only until the next day
+   * opens, even once the day is completed (owner, Dec 7). The next reading moves on by the difference.
+   */
+  addReadingExtra(day: Day, extra: number, now: number): void {
+    const row = this.last;
+    if (!row || row.day !== day || this.programDay(now) !== day || row.doneAt.reading === undefined) throw new HttpError('closed');
+    const before = row.readingExtra ?? 0;
+    if (extra <= before) throw new HttpError('bad_request');
+    row.readingExtra = extra;
+    this.plan.reading_next = wrapPage(this.plan.reading_next + extra - before);
+    this.dirty = true;
+    this.touch(row);
+    this.record(now, 'done', day, { wird: 'reading', extra, more: true });
   }
 
   /** Today's reading goes down to the student's minimum; it needs a reason and uses no monthly chance. */
@@ -596,7 +625,7 @@ export class UserState {
     return this.last;
   }
 
-  /** extra: quarters read beyond the reading wird; only with it. */
+  /** extra: pages read beyond the reading wird; only with it. */
   async done(day: Day, wird: WirdKind, now: number, extra = 0): Promise<void> {
     const row = this.openRow(day);
     if (!row.assignment[wird]?.length || (extra !== 0 && wird !== 'reading')) throw new HttpError('bad_request');
@@ -694,7 +723,7 @@ export class UserState {
       focus_left: u.focus_left, next_focus: u.next_focus, half_page: u.half_page, undo: null,
     });
     // Reading marked by complete itself goes back too; one sent earlier with its own tick stays.
-    if (u.readingNext !== undefined && row.doneAt.reading === row.completedAt) p.reading_next = u.readingNext;
+    if (u.readingNext !== undefined && row.doneAt.reading === row.completedAt) { p.reading_next = u.readingNext; row.readingExtra = 0; }
     if (asked !== null && this.canChangeFocus()) p.next_focus = asked;
     this.forgotten = u.units;
     for (const unit of u.units) this.memorizedMap?.delete(unit);

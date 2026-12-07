@@ -16,6 +16,7 @@ export type Write =
   | { type: 'done'; day: Day; wird: WirdKind; extra?: number }
   | { type: 'reading'; daily: number; min: number }
   | { type: 'readingExcuse'; day: Day; reason: string }
+  | { type: 'readingExtra'; day: Day; extra: number }
   | { type: 'excuse'; day: Day; reason: string }
   | { type: 'complete'; day: Day }
   | { type: 'finish'; day: Day; hifz: boolean; target: HifzTarget | HifzKind[] | null; hifzOn?: HifzOn; times?: Partial<Record<WirdKind, number>> }
@@ -62,6 +63,7 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'done': return post('/api/done', { day: w.day, wird: w.wird, ...(w.extra ? { extra: w.extra } : {}) });
     case 'reading': return post('/api/reading', { daily: w.daily, min: w.min });
     case 'readingExcuse': return post('/api/reading-excuse', { day: w.day, reason: w.reason });
+    case 'readingExtra': return post('/api/reading-extra', { day: w.day, extra: w.extra });
     case 'excuse': return post('/api/excuse', { day: w.day, reason: w.reason });
     case 'complete': return post('/api/complete', { day: w.day });
     case 'finish': return post('/api/finish', {
@@ -95,6 +97,7 @@ export function isRecorded(w: Write, me: Me): boolean {
     case 'excuse': return t?.day === w.day && t.excuseAt !== null;
     case 'reading': return me.reading?.daily === w.daily && me.reading.min === w.min;
     case 'readingExcuse': return t?.day === w.day && t.readingExcuseAt !== null;
+    case 'readingExtra': return t?.day === w.day && (t.readingExtra ?? 0) >= w.extra;
     case 'excuses': return (me.excuses ?? []).some((e) => e.from === w.from && e.to === w.to && e.kind === w.kind && e.details === w.details && e.endedAt === null);
     case 'undo': return t?.day === w.day && (t.verdict === 'open' || t.verdict === 'grace');
     case 'endExcuse': return w.id === 'today' ? t?.excuseAt === null : !(me.excuses ?? []).some((e) => e.id === w.id && e.endedAt === null);
@@ -118,6 +121,7 @@ const SAVED: Partial<Record<Write['type'], string>> = {
   done: 'سجّل الخادم الورد.',
   reading: 'حُفظ ورد القراءة.',
   readingExcuse: 'سُجّل عذر القراءة.',
+  readingExtra: 'حُفظت الزيادة.',
   excuse: 'سُجّل العذر عن الحفظ. أكمل بقية أورادك ثم اضغط «إتمام».',
   excuses: 'سُجّل العذر عن الحفظ. بقية الأوراد و«إتمام» مطلوبة كل يوم.',
   endExcuse: 'أُنهي العذر، وعاد ورد الحفظ.',

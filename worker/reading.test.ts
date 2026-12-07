@@ -28,7 +28,7 @@ describe('the reading wird', () => {
 
   it('reaches the open day at once, and the day is not complete without it', async () => {
     const { u, today, read } = await student(2);
-    expect((await today()).reading).toEqual([{ quarter: 1 }, { quarter: 2 }]);
+    expect((await today()).reading).toEqual([1, 2]);
     await u.doAll();
     expect((await u.post('/api/complete', { day: D })).body).toEqual({ error: 'not_complete' });
     expect((await read()).status).toBe(200);
@@ -36,16 +36,16 @@ describe('the reading wird', () => {
     expect((await u.me()).reading!.next).toBe(3);
   });
 
-  it('extra quarters move the next reading on', async () => {
+  it('extra pages move the next reading on', async () => {
     const { u, read } = await student(2);
     await read(2);
     expect((await u.me()).reading!.next).toBe(5);
     expect((await u.me()).today!.readingExtra).toBe(2);
   });
 
-  it('is checked: the minimum is 1 up to the normal amount, at most 240', async () => {
+  it('is checked: the minimum is 1 up to the normal amount, at most 604', async () => {
     const { u } = await student(0);
-    for (const body of [{ daily: 2, min: 3 }, { daily: 241, min: 1 }, { daily: 2, min: 0 }, { daily: 1.5, min: 1 }]) {
+    for (const body of [{ daily: 2, min: 3 }, { daily: 605, min: 1 }, { daily: 2, min: 0 }, { daily: 1.5, min: 1 }]) {
       expect((await u.post('/api/reading', body)).status).toBe(400);
     }
     expect((await u.post('/api/done', { day: D, wird: 'rabt', extra: 1 })).status).toBe(400);
@@ -74,19 +74,40 @@ describe('the reading wird', () => {
     const a = await student(2);
     await a.read();
     a.w.now = bounds(D).dhuhr + 1;
-    expect((await a.u.me()).today!.reading).toEqual([{ quarter: 3 }, { quarter: 4 }]);
+    expect((await a.u.me()).today!.reading).toEqual([3, 4]);
 
     const b = await student(2);
     b.w.now = bounds(D).dhuhr + 1;
     const t = (await b.u.me()).today!;
     expect(t).toMatchObject({ day: addDays(D, 1), isRepeat: true });
-    expect(t.reading).toEqual([{ quarter: 1 }, { quarter: 2 }]);
+    expect(t.reading).toEqual([1, 2]);
   });
 
   it('turning it off takes the untouched reading off the open day', async () => {
     const { u, today } = await student(2);
     expect((await u.post('/api/reading', { daily: 0, min: 1 })).status).toBe(200);
     expect((await today()).reading).toBeUndefined();
+  });
+
+  it('an open day kept in quarters by the first version gets its pages', async () => {
+    const { w, today } = await student(1);
+    w.sql(`UPDATE days SET assignment = json_set(assignment, '$.reading', json('[{"quarter":1,"skip":[4,5]}]'))`);
+    expect((await today()).reading).toEqual([1]);
+  });
+
+  it('more extra pages after recording, even after complete, until the next day opens; only up', async () => {
+    const { u, w, read } = await student(2);
+    const more = (extra: number) => u.post('/api/reading-extra', { day: D, extra });
+    expect((await more(1)).body).toEqual({ error: 'closed' });
+    await read(1);
+    expect((await more(1)).status).toBe(400);
+    await u.doAll();
+    expect((await u.post('/api/complete', { day: D })).status).toBe(200);
+    expect((await more(3)).status).toBe(200);
+    expect((await u.me()).reading!.next).toBe(6);
+    expect(w.sql(`SELECT reading_extra FROM days WHERE day = '${D}'`)[0]!.reading_extra).toBe(3);
+    w.now = bounds(addDays(D, 1)).start + 1;
+    expect((await more(4)).body).toEqual({ error: 'closed' });
   });
 
   it('undo takes back reading that complete itself marked', async () => {

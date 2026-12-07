@@ -157,11 +157,11 @@ const WIRD_ICON: Record<PageWird, IconName> = { hifz: 'repeat', repeat: 'redo', 
 
 /** A step of the plan: its number on the line, and a card with an icon, the text and a box. */
 function Step({ n, icon, title, sub, on, box, disabled, onOpen, empty, badge }:
-  { n: number; icon: IconName; title: string; sub: preact.ComponentChildren; on: boolean; box?: () => void; disabled?: boolean; onOpen?: () => void; empty?: boolean; badge?: preact.ComponentChildren }) {
+  { n?: number; icon: IconName; title: string; sub: preact.ComponentChildren; on: boolean; box?: () => void; disabled?: boolean; onOpen?: () => void; empty?: boolean; badge?: preact.ComponentChildren }) {
   const text = <><span class="disc"><Icon name={icon} /></span><span class="step-text"><strong>{title}</strong><span class={`gold ${onOpen ? 'under' : ''}`}>{sub}</span>{badge}</span></>;
   return (
-    <li class={`step ${on ? 'is-done' : ''} ${empty ? 'empty' : ''}`}>
-      <span class="step-n" aria-hidden="true">{num(n)}</span>
+    <li class={`step ${on ? 'is-done' : ''} ${empty ? 'empty' : ''} ${n === undefined ? 'no-n' : ''}`}>
+      {n !== undefined && <span class="step-n" aria-hidden="true">{num(n)}</span>}
       <div class="step-body">
         {onOpen ? <button type="button" class="step-open" aria-haspopup="dialog" onClick={onOpen}>{text}</button>
           : box ? <span class="step-open" onClick={disabled ? undefined : box}>{text}</span> : <span class="step-open">{text}</span>}
@@ -171,8 +171,25 @@ function Step({ n, icon, title, sub, on, box, disabled, onOpen, empty, badge }:
   );
 }
 
+/** The reading wird: its own card above the plan, without a number (owner, Dec 7); its sheet records it. */
+function ReadingStep({ today, locked }: { today: TodayData; locked: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (!today.reading?.length) return null;
+  return (
+    <>
+      <Step icon="layers" title="القراءة" on={today.doneAt.reading !== undefined} onOpen={() => setOpen(true)}
+        sub={`${num(today.readingRequired ?? today.reading.length)} صفحة`}
+        badge={<>
+          {today.readingExcuseReason && <span class="badge v-excused">بعذر القراءة</span>}
+          {today.doneAt.reading !== undefined && <span class="hint">سُجّل {time(today.doneAt.reading)}</span>}
+        </>} />
+      {open && <ReadingSheet t={today} canExcuse={!locked && !!today.canReadingExcuse} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: DraftApi; locked: boolean }) {
-  const [open, setOpen] = useState<PageWird | null>(null), [reading, setReading] = useState(false), [recording, setRecording] = useState(false), [tafsir, setTafsir] = useState(false), [listen, setListen] = useState(false);
+  const [open, setOpen] = useState<PageWird | null>(null)  , [recording, setRecording] = useState(false), [tafsir, setTafsir] = useState(false), [listen, setListen] = useState(false);
   const pages = groupPages(asItems(today.hifz)), hasHifz = pages.length > 0;
   const hifzDone = today.doneAt.hifz !== undefined, excused = today.excuseAt !== null && !hifzDone;
   const itemsOf = (k: PageWird): ReviewItem[] => (k === 'review' ? today.review : asItems(today[k]));
@@ -206,16 +223,7 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
         {wird('repeat', 'تكرار الأمس')}
         {wird('rabt', 'ربط حصة اليوم غيبًا')}
         {wird('review', 'مراجعة غيبًا')}
-        {!!today.reading?.length && (
-          <Step n={++n} icon="layers" title="القراءة" on={today.doneAt.reading !== undefined} onOpen={() => setReading(true)}
-            sub={`${num(today.readingRequired ?? today.reading.length)} ربع`}
-            badge={<>
-              {today.readingExcuseReason && <span class="badge v-excused">بعذر القراءة</span>}
-              {today.doneAt.reading !== undefined && <span class="hint">سُجّل {time(today.doneAt.reading)}</span>}
-            </>} />
-        )}
       </ol>
-      {reading && <ReadingSheet t={today} canExcuse={!locked && !!today.canReadingExcuse} onClose={() => setReading(false)} />}
       {recording && <RecordSheet day={today.day} pages={[...new Set(today.hifz.map((u) => Math.ceil(u / 2)))]}
         onRecorded={() => { if (!d.draft.checks[stepKey('record')]) d.toggle(stepKey('record')); }} onClose={() => setRecording(false)} />}
       {listen && <ListenSheet pages={[...new Set(today.hifz.map((u) => Math.ceil(u / 2)))]} onClose={() => setListen(false)}
@@ -426,6 +434,7 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
         <Note tone="warn" icon="info"><p>ربطك اليوم {num(Math.ceil(today.rabt.length / 2))} صفحة. تقدر تخفف مدة ربط «الحفظ القديم القوي» من <a href="#/amount">تغيير المقدار</a>.</p></Note>
       )}
       {working && today.excuseAt !== null && today.doneAt.hifz === undefined && <ExcuseBar me={me} today={today} />}
+      {!!today.reading?.length && <section class="card plan" aria-label="القراءة"><ol class="steps"><ReadingStep today={today} locked={!working} /></ol></section>}
       <section class="card plan" aria-label="خطة اليوم">
         <PlanList me={me} today={today} d={d} locked={!working} />
         {working && <Countdown label={grace ? 'الوقت المتبقي حتى الظهر' : 'الوقت المتبقي'} at={deadline(today)} />}

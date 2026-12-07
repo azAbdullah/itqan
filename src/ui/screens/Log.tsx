@@ -203,7 +203,7 @@ export function DayDetail({ log, day }: { log: LogState; day: string }) {
               <h2>القراءة</h2>
               {d.readingExcuseReason && <p>عذر القراءة: {d.readingExcuseReason}</p>}
               <ReadingList t={d} />
-              <p>{d.doneAt.reading !== undefined ? `سجّله الخادم: ${dateTime(d.doneAt.reading)}` : 'لم يُسجّل.'}{d.readingExtra ? ` وزيادة ${num(d.readingExtra)} ربع.` : ''}</p>
+              <p>{d.doneAt.reading !== undefined ? `سجّله الخادم: ${dateTime(d.doneAt.reading)}` : 'لم يُسجّل.'}{d.readingExtra ? ` وزيادة ${num(d.readingExtra)} صفحة.` : ''}</p>
             </section>
           )}
         </>
