@@ -7,6 +7,7 @@ import { userId } from '../lib/storage';
 import { FocusCard } from './FocusCard';
 import { AmountField, PlaceFields, toConfig, type Draft } from './ConfigFields';
 import { NameForm } from './Name';
+import { ReadingSettings } from './Reading';
 import { FollowersCard } from './Followers';
 
 function ConfigForm({ me }: { me: Me }) {
@@ -126,6 +127,7 @@ export function Amount({ me }: { me: Me }) {
       </section>
       <ReviewDaysCard me={me} />
       <StrongRabtCard me={me} />
+      <ReadingSettings key={JSON.stringify(me.reading)} me={me} />
     </>
   );
 }

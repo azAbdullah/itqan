@@ -33,12 +33,12 @@ export interface Today {
   /** The reading wird, when it is on; each quarter without the pages its rabt or review has. */
   reading?: ReadingPart[];
   /** How many of the reading's quarters are required: all, or the minimum after a reading excuse. */
-  readingRequired: number;
-  readingExcuseAt: number | null;
-  readingExcuseReason: string | null;
+  readingRequired?: number;
+  readingExcuseAt?: number | null;
+  readingExcuseReason?: string | null;
   /** Quarters read beyond the wird, sent with its tick. */
-  readingExtra: number;
-  canReadingExcuse: boolean;
+  readingExtra?: number;
+  canReadingExcuse?: boolean;
   doneAt: Partial<Record<WirdKind, number>>;
   excuseAt: number | null;
   excuseReason: string | null;
@@ -190,7 +190,7 @@ export interface PageHistory {
 export interface LogDay {
   day: Day; verdict: LogVerdict; cancelledMiss: boolean; isRepeat: boolean;
   repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[]; reading?: ReadingPart[];
-  readingRequired: number; readingExcuseReason: string | null; readingExtra: number;
+  readingRequired?: number; readingExcuseReason?: string | null; readingExtra?: number;
   doneAt: Partial<Record<WirdKind, number>>; excuseAt: number | null; excuseReason: string | null; completedAt: number | null;
   /** When the student's phone saw each wird marked «تم»; sent with «إتمام», empty on older days. */
   reportedAt?: Partial<Record<WirdKind, number>>;

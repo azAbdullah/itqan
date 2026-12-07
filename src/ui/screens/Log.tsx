@@ -3,6 +3,7 @@ import type { WirdKind } from '../../domain/verdict';
 import type { LegacyRow, LogDay, LogVerdict } from '../../shared/api';
 import { Button, Field, Note, Title, useApp, Verdict } from '../components';
 import { amount, asItems, dateTime, dayName, formatRanges, groupPages, num, pageLabel, parseNum, time, timeIn } from '../lib/format';
+import { ReadingList } from './Reading';
 import { call } from '../lib/http';
 import { appendDays, filterLog, parseLog } from '../lib/log';
 import { validPage } from '../lib/setup';
@@ -160,7 +161,7 @@ export function Log({ log }: { log: LogState }) {
   );
 }
 
-function WirdDetail({ d, wird }: { d: LogDay; wird: WirdKind }) {
+function WirdDetail({ d, wird }: { d: LogDay; wird: Exclude<WirdKind, 'reading'> }) {
   const items = wird === 'review' ? d.review : asItems(d[wird]);
   const at = d.doneAt[wird];
   return (
@@ -197,6 +198,14 @@ export function DayDetail({ log, day }: { log: LogState; day: string }) {
             {d.excuseAt !== null && <p>سُجّل عذر عن الحفظ: {dateTime(d.excuseAt)}{d.excuseReason && <>. السبب: {d.excuseReason}</>}</p>}
           </section>
           {WIRD_ORDER.map((w) => <WirdDetail key={w} d={d} wird={w} />)}
+          {!!d.reading?.length && (
+            <section class="card">
+              <h2>القراءة</h2>
+              {d.readingExcuseReason && <p>عذر القراءة: {d.readingExcuseReason}</p>}
+              <ReadingList t={d} />
+              <p>{d.doneAt.reading !== undefined ? `سجّله الخادم: ${dateTime(d.doneAt.reading)}` : 'لم يُسجّل.'}{d.readingExtra ? ` وزيادة ${num(d.readingExtra)} ربع.` : ''}</p>
+            </section>
+          )}
         </>
       )}
     </>

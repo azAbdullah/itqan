@@ -3,6 +3,7 @@ import { Export } from './Settings';
 import { RecordSheet } from './Recorder';
 import { TafsirSheet } from './Tafsir';
 import { ListenSheet } from './Listen';
+import { ReadingSheet } from './Reading';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { surahsOn } from '../../domain/quran';
 import type { WirdKind } from '../../domain/verdict';
@@ -151,7 +152,8 @@ function HifzSheet({ today, d, locked }: { today: TodayData; d: DraftApi; locked
 }
 
 const STEP_ICON: Record<string, IconName> = { listen: 'headphones', tafsir: 'today', attempt: 'bookmark', record: 'mic' };
-const WIRD_ICON: Record<WirdKind, IconName> = { hifz: 'repeat', repeat: 'redo', rabt: 'link', review: 'redo' };
+type PageWird = Exclude<WirdKind, 'reading'>;
+const WIRD_ICON: Record<PageWird, IconName> = { hifz: 'repeat', repeat: 'redo', rabt: 'link', review: 'redo' };
 
 /** A step of the plan: its number on the line, and a card with an icon, the text and a box. */
 function Step({ n, icon, title, sub, on, box, disabled, onOpen, empty, badge }:
@@ -170,12 +172,12 @@ function Step({ n, icon, title, sub, on, box, disabled, onOpen, empty, badge }:
 }
 
 function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: DraftApi; locked: boolean }) {
-  const [open, setOpen] = useState<WirdKind | null>(null), [recording, setRecording] = useState(false), [tafsir, setTafsir] = useState(false), [listen, setListen] = useState(false);
+  const [open, setOpen] = useState<PageWird | null>(null), [reading, setReading] = useState(false), [recording, setRecording] = useState(false), [tafsir, setTafsir] = useState(false), [listen, setListen] = useState(false);
   const pages = groupPages(asItems(today.hifz)), hasHifz = pages.length > 0;
   const hifzDone = today.doneAt.hifz !== undefined, excused = today.excuseAt !== null && !hifzDone;
-  const itemsOf = (k: WirdKind): ReviewItem[] => (k === 'review' ? today.review : asItems(today[k]));
+  const itemsOf = (k: PageWird): ReviewItem[] => (k === 'review' ? today.review : asItems(today[k]));
   let n = 0;
-  const wird = (k: WirdKind, title: string) => {
+  const wird = (k: PageWird, title: string) => {
     const items = itemsOf(k), doneAt = today.doneAt[k], ranges = formatRanges(items);
     if (!items.length) return <Step key={k} n={++n} icon={WIRD_ICON[k]} title={title} sub="لا يوجد اليوم" on={false} empty />;
     const on = doneAt !== undefined || !!d.draft.checks[wirdKey(k)];
@@ -204,7 +206,16 @@ function PlanList({ me, today, d, locked }: { me: Me; today: TodayData; d: Draft
         {wird('repeat', 'تكرار الأمس')}
         {wird('rabt', 'ربط حصة اليوم غيبًا')}
         {wird('review', 'مراجعة غيبًا')}
+        {!!today.reading?.length && (
+          <Step n={++n} icon="layers" title="القراءة" on={today.doneAt.reading !== undefined} onOpen={() => setReading(true)}
+            sub={`${num(today.readingRequired ?? today.reading.length)} ربع`}
+            badge={<>
+              {today.readingExcuseReason && <span class="badge v-excused">بعذر القراءة</span>}
+              {today.doneAt.reading !== undefined && <span class="hint">سُجّل {time(today.doneAt.reading)}</span>}
+            </>} />
+        )}
       </ol>
+      {reading && <ReadingSheet t={today} canExcuse={!locked && !!today.canReadingExcuse} onClose={() => setReading(false)} />}
       {recording && <RecordSheet day={today.day} pages={[...new Set(today.hifz.map((u) => Math.ceil(u / 2)))]}
         onRecorded={() => { if (!d.draft.checks[stepKey('record')]) d.toggle(stepKey('record')); }} onClose={() => setRecording(false)} />}
       {listen && <ListenSheet pages={[...new Set(today.hifz.map((u) => Math.ceil(u / 2)))]} onClose={() => setListen(false)}
