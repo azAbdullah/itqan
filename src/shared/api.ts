@@ -99,8 +99,11 @@ export interface Excuse {
 export type HifzTarget = 30 | 40;
 /** Per page: new (40), old weak (30), old strong (20, one session, its own rabt period). */
 export type HifzKind = 'new' | 'weak' | 'strong';
-export const STRONG_RABT = [10, 15, 20, 30] as const;
-export type StrongRabt = typeof STRONG_RABT[number];
+/** 0 means enter review on the cycle after next; positive values are days in rabt (memorization day included). */
+export const RABT_OPTIONS = [0, 10, 15, 20, 25, 30, 35, 40] as const;
+export type RabtOption = typeof RABT_OPTIONS[number];
+export const STRONG_RABT = RABT_OPTIONS;
+export type StrongRabt = RabtOption;
 export type ReviewDays = 6 | 7;
 
 export type AccountState = 'setup' | 'active' | 'suspended' | 'awaiting_approval' | 'revoked';
@@ -144,8 +147,12 @@ export interface Me {
   roleChosen?: boolean;
   /** The reading wird: pages a day (0 is off), the minimum after a reading excuse, and the next page. */
   reading?: { daily: number; min: number; next: number };
+  /** Days in rabt for new and old weak pages (or all pages when splitRabt is false). */
+  rabtDays: RabtOption;
   /** Days in rabt for old strong pages (default 30, like every other page). */
-  strongRabt: StrongRabt;
+  strongRabt: RabtOption;
+  /** Whether old strong pages use strongRabt separately from rabtDays. */
+  splitRabt: boolean;
   /** Days of a review cycle (6 like Tikrar, or 7), from the next cycle. */
   reviewDays: ReviewDays;
   /** Seven days since the last full download of the record: suggest keeping a copy. */
@@ -219,7 +226,8 @@ export interface ApiError { error: ErrorCode }
  * GET    /api/stats                      -> Stats (week, streaks, every half page's state)
  * GET    /api/page?n=                    -> PageHistory (one page over the last 400 days)
  * POST   /api/review-days {days}         -> Me (6 or 7 days a review cycle, from the next cycle)
- * POST   /api/strong-rabt {days}          -> Me (10, 15, 20 or 30 days in rabt for old strong pages, earlier ones too)
+ * POST   /api/rabt {rabtDays, strongRabt, split} -> Me (rabt duration for all or split pages, from the next cycle)
+ * POST   /api/strong-rabt {days}          -> Me (kept for older clients; updates strongRabt)
  * POST   /api/name     {name}            -> Me (1-50 characters; the only name kept, Google's is never taken)
  * POST   /api/undo     {day}             -> Me (before fajr: the day is open again, as if complete was never pressed)
  * POST   /api/complete {day}             -> Me (the same for a day whose wirds are recorded; kept for older pages)

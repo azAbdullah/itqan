@@ -90,11 +90,40 @@ describe('a kind for each page', () => {
     expect((await u.get('/api/log')).body.days[0]).toMatchObject({ hifzKinds: ['new', 'strong'], hifzTarget: null });
   });
 
-  it('the strong rabt period is 30 by default and takes 10, 15, 20 or 30', async () => {
-    const { u } = await started();
-    expect((await u.me()).strongRabt).toBe(30);
-    for (const days of [25, '15', null]) expect((await u.post('/api/strong-rabt', { days })).body).toEqual({ error: 'bad_request' });
-    expect((await u.post('/api/strong-rabt', { days: 15 })).body.strongRabt).toBe(15);
+  it('the rabt duration is 30 by default, supports 0 and 10..40, and can split or combine strong pages', async () => {
+    const { w, u } = await started();
+    expect((await u.me())).toMatchObject({ rabtDays: 30, strongRabt: 30, splitRabt: false });
+    for (const days of [5, 12, 45, '15', null]) expect((await u.post('/api/strong-rabt', { days })).body).toEqual({ error: 'bad_request' });
+    expect((await u.post('/api/strong-rabt', { days: 15 })).body).toMatchObject({ strongRabt: 15, splitRabt: true });
+
+    for (const body of [
+      { rabtDays: 12, strongRabt: 30, split: false },
+      { rabtDays: 30, strongRabt: 12, split: true },
+      { rabtDays: 30, strongRabt: 30, split: 'yes' },
+    ]) expect((await u.post('/api/rabt', body)).body).toEqual({ error: 'bad_request' });
+
+    // Combine under 20 days.
+    expect((await u.post('/api/rabt', { rabtDays: 20, strongRabt: 15, split: false })).body)
+      .toMatchObject({ rabtDays: 20, strongRabt: 15, splitRabt: false });
+
+    // Split: new/weak = cycle after next (0), old strong = 10 days.
+    expect((await u.post('/api/rabt', { rabtDays: 0, strongRabt: 10, split: true })).body)
+      .toMatchObject({ rabtDays: 0, strongRabt: 10, splitRabt: true });
+
+    // Finish day 1 with page 1 as new -> memorized on D, enters rabt on D+2, stays in rabt during Cycle 2, enters review on Cycle 3.
+    expect((await u.post('/api/finish', { ...FULL, target: ['new'] })).status).toBe(200);
+    for (let i = 1; i <= 11; i++) {
+      w.now = bounds(after(i)).start + 3_600_000;
+      const m = await u.me();
+      // On Cycle 2 day 1 (i = 6), pages 1..5 (memorized during Cycle 1) stay in rabt (page 6 is in repeat).
+      if (i === 6) expect(m.today!.rabt).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect((await u.post('/api/finish', { day: after(i), hifz: true, target: ['new'] })).status).toBe(200);
+    }
+    w.now = bounds(after(12)).start + 3_600_000;
+    const cycle3 = (await u.me()).today!;
+    // Pages 1..5 (memorized in Cycle 1) have now moved from rabt to review at Cycle 3 start; Cycle 2 pages stay in rabt.
+    expect(cycle3.rabt.some((u) => u <= 10)).toBe(false);
+    expect(cycle3.review.some((r) => r.unit <= 10)).toBe(true);
   });
 });
 

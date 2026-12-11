@@ -4,7 +4,7 @@ import { JUZ_START, SURAHS, type Focus } from '../src/domain/quran';
 import { MAX_READING, MIN_READING, requiredReading } from '../src/domain/reading';
 import { lateExcuse, WIRDS, type WirdKind } from '../src/domain/verdict';
 import { PAGES, type Unit } from '../src/domain/wird';
-import { DAILY_UNITS, STRONG_RABT, type AccountState, type HifzKind, type StrongRabt, type Config, type DailyUnits, type ExcuseKind, type HifzTarget, type LegacyRow, type LogDay, type LogVerdict, type PriorRange } from '../src/shared/api';
+import { DAILY_UNITS, RABT_OPTIONS, STRONG_RABT, type AccountState, type HifzKind, type RabtOption, type StrongRabt, type Config, type DailyUnits, type ExcuseKind, type HifzTarget, type LegacyRow, type LogDay, type LogVerdict, type PriorRange } from '../src/shared/api';
 import * as admin from './admin';
 import { authorize, exactFields, requireState, type Authorized, type Route } from './authorize';
 import { cityById } from './cities';
@@ -107,6 +107,15 @@ export const ENDPOINTS: Endpoint[] = [
     action: (s, b, now) => {
       if (b.days !== 6 && b.days !== 7) throw new HttpError('bad_request');
       return s.setReviewDays(b.days, now);
+    },
+  },
+  {
+    method: 'POST', path: '/api/rabt', states: ['active'], fields: ['rabtDays', 'strongRabt', 'split'], keyed: true,
+    action: (s, b, now) => {
+      if (!(RABT_OPTIONS as readonly unknown[]).includes(b.rabtDays)
+        || !(RABT_OPTIONS as readonly unknown[]).includes(b.strongRabt)
+        || typeof b.split !== 'boolean') throw new HttpError('bad_request');
+      return s.setRabt(b.rabtDays as RabtOption, b.strongRabt as RabtOption, b.split, now);
     },
   },
   {

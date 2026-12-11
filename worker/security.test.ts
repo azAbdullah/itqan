@@ -18,7 +18,7 @@ const WRITES: [string, string, object][] = [
   ['POST', '/api/reading-extra', { day: D, extra: 1 }],
   ['POST', '/api/complete', { day: D }], ['POST', '/api/focus', { focus: null }], ['POST', '/api/rest', { extend: true }],
   ['POST', '/api/finish', { day: D, hifz: true, target: 40 }], ['POST', '/api/excuses', { from: D, to: D, kind: 'travel', details: 'سفر' }],
-  ['POST', '/api/excuses/end', { id: 'x' }], ['POST', '/api/undo', { day: D }], ['POST', '/api/name', { name: 'n' }], ['POST', '/api/strong-rabt', { days: 20 }], ['POST', '/api/review-days', { days: 7 }],
+  ['POST', '/api/excuses/end', { id: 'x' }], ['POST', '/api/undo', { day: D }], ['POST', '/api/name', { name: 'n' }], ['POST', '/api/rabt', { rabtDays: 20, strongRabt: 15, split: true }], ['POST', '/api/strong-rabt', { days: 20 }], ['POST', '/api/review-days', { days: 7 }],
   ['POST', '/api/admin/invite', { email: 'z@x.test', action: 'add', reason: 'r' }], ['POST', '/api/admin/user', { userId: 'x', action: 'suspend', reason: 'r' }],
   ['POST', '/api/admin/cancel', { userId: 'x', day: D, reason: 'r' }], ['POST', '/api/admin/publish', { kind: 'hijri', value: 0, reason: 'r' }],
   ['POST', '/api/admin/role', { userId: 'x', role: 'both', reason: 'r' }],

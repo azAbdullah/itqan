@@ -1,6 +1,6 @@
 import type { Day } from '../domain/dates';
 import type { WirdKind } from '../domain/verdict';
-import type { Config, ExcuseKind, HifzKind, HifzOn, HifzTarget, ReviewDays, StrongRabt, LogVerdict, Me, PriorRange } from '../shared/api';
+import type { Config, ExcuseKind, HifzKind, HifzOn, HifzTarget, RabtOption, ReviewDays, StrongRabt, LogVerdict, Me, PriorRange } from '../shared/api';
 import { clockOffset } from './lib/clock';
 import { carryHifz, pruneDrafts } from './lib/drafts';
 import { call, message, type Fetch } from './lib/http';
@@ -27,6 +27,7 @@ export type Write =
   | { type: 'rest' }
   | { type: 'pledge'; version: number }
   | { type: 'name'; name: string }
+  | { type: 'rabt'; rabtDays: RabtOption; strongRabt: RabtOption; split: boolean }
   | { type: 'strongRabt'; days: StrongRabt }
   | { type: 'reviewDays'; days: ReviewDays };
 
@@ -77,6 +78,7 @@ function requestOf(w: Write): { method: string; path: string; body: unknown } {
     case 'rest': return post('/api/rest', { extend: true });
     case 'pledge': return post('/api/pledge', { version: w.version });
     case 'name': return post('/api/name', { name: w.name });
+    case 'rabt': return post('/api/rabt', { rabtDays: w.rabtDays, strongRabt: w.strongRabt, split: w.split });
     case 'strongRabt': return post('/api/strong-rabt', { days: w.days });
     case 'reviewDays': return post('/api/review-days', { days: w.days });
   }
@@ -107,6 +109,7 @@ export function isRecorded(w: Write, me: Me): boolean {
     case 'rest': return me.rest !== null && !me.rest.canExtend;
     case 'pledge': return me.state === 'awaiting_approval' || me.state === 'active';
     case 'name': return me.name === w.name;
+    case 'rabt': return me.rabtDays === w.rabtDays && me.splitRabt === w.split && (!w.split || me.strongRabt === w.strongRabt);
     case 'strongRabt': return me.strongRabt === w.days;
     case 'reviewDays': return me.reviewDays === w.days;
   }
@@ -116,6 +119,7 @@ const SAVED: Partial<Record<Write['type'], string>> = {
   setup: 'حُفظت إعداداتك.',
   name: 'حُفظ اسمك.',
   reviewDays: 'حُفظت أيام دورة المراجعة، وتسري من الدورة القادمة.',
+  rabt: 'حُفظت مدة الربط، وتسري من دورة المراجعة التالية.',
   strongRabt: 'حُفظت مدة ربط الحفظ القديم القوي، وتسري على كل صفحاته من الدورة التالية.',
   config: 'حُفظت الإعدادات على الخادم، وتسري من يوم البرنامج التالي.',
   done: 'سجّل الخادم الورد.',

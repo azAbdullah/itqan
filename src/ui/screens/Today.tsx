@@ -430,8 +430,8 @@ export function Today({ me, today }: { me: Me; today: TodayData }) {
       {!d.saved && <Note tone="warn"><p>تعذّر حفظ العلامات على هذا الجهاز. قد تضيع عند إغلاق الصفحة.</p></Note>}
       {me.rest && <RestCard me={me} />}
       {me.exportDue && <Export due />}
-      {working && today.rabt.length / 2 >= HEAVY_RABT && me.strongRabt > 10 && (
-        <Note tone="warn" icon="info"><p>ربطك اليوم {num(Math.ceil(today.rabt.length / 2))} صفحة. تقدر تخفف مدة ربط «الحفظ القديم القوي» من <a href="#/amount">تغيير المقدار</a>.</p></Note>
+      {working && today.rabt.length / 2 >= HEAVY_RABT && (me.rabtDays !== 0 || (me.splitRabt && me.strongRabt !== 0)) && (
+        <Note tone="warn" icon="info"><p>ربطك اليوم {num(Math.ceil(today.rabt.length / 2))} صفحة. تقدر تخفف مدة الربط من <a href="#/amount">تغيير المقدار</a>.</p></Note>
       )}
       {working && today.excuseAt !== null && today.doneAt.hifz === undefined && <ExcuseBar me={me} today={today} />}
       {!!today.reading?.length && <section class="card plan" aria-label="القراءة"><ol class="steps"><ReadingStep today={today} locked={!working} /></ol></section>}

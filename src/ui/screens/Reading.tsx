@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { MAX_READING, MIN_READING, readingRuns } from '../../domain/reading';
 import { surahsOn } from '../../domain/quran';
-import type { ReviewItem, Unit } from '../../domain/wird';
+import { PAGES, type ReviewItem, type Unit } from '../../domain/wird';
 import type { Me } from '../../shared/api';
 import { Button, Dialog, Field, useApp } from '../components';
 import { num } from '../lib/format';
@@ -75,6 +75,14 @@ export function ReadingSheet({ t, canExcuse, onClose }: { t: ReadingDay; canExcu
   );
 }
 
+/** Estimated days to finish one khatm at the chosen daily pages. */
+export function khatmHint(daily: number): string {
+  const days = Math.ceil(PAGES / daily);
+  if (days === 1) return 'تختم المصحف كل يوم';
+  if (days === 2) return 'تختم المصحف كل يومين';
+  return `تختم المصحف كل ${num(days)} ${days <= 10 ? 'أيام' : 'يومًا'}`;
+}
+
 /** Settings: the reading wird on or off, its normal amount (up to the whole mushaf) and the minimum. */
 export function ReadingSettings({ me }: { me: Me }) {
   const { store, s } = useApp();
@@ -89,7 +97,7 @@ export function ReadingSettings({ me }: { me: Me }) {
       <label class="mark"><input type="checkbox" checked={on} onChange={() => setOn(!on)} /><span>أقرأ وردًا كل يوم</span></label>
       {on && (
         <>
-          <Field label="الورد الطبيعي (صفحات)">{(p) => <input {...p} type="number" inputMode="numeric" min={1} max={MAX_READING} value={daily} onInput={(e) => setDaily(number(e.currentTarget.value))} />}</Field>
+          <Field label="الورد الطبيعي (صفحات)" hint={daily >= 1 && daily <= MAX_READING ? khatmHint(daily) : undefined}>{(p) => <input {...p} type="number" inputMode="numeric" min={1} max={MAX_READING} value={daily} onInput={(e) => setDaily(number(e.currentTarget.value))} />}</Field>
           <Field label="الحد الأدنى عند العذر (صفحات)">{(p) => <input {...p} type="number" inputMode="numeric" min={1} max={daily || 1} value={min} onInput={(e) => setMin(number(e.currentTarget.value))} />}</Field>
         </>
       )}

@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
-import { STRONG_RABT, type Me, type ReviewDays, type StrongRabt } from '../../shared/api';
-import { Button, Choices, Note, Title, useApp } from '../components';
+import { RABT_OPTIONS, type Me, type RabtOption, type ReviewDays } from '../../shared/api';
+import { Button, Choices, Field, Note, Title, useApp } from '../components';
 import { num } from '../lib/format';
 import { checkConfig } from '../lib/setup';
 import { userId } from '../lib/storage';
@@ -98,16 +98,48 @@ function ReviewDaysCard({ me }: { me: Me }) {
   );
 }
 
-/** How long old strong pages stay in rabt; 30 like every page unless the load is too heavy. */
-export function StrongRabtCard({ me }: { me: Me }) {
+function rabtOptionLabel(n: RabtOption): string {
+  if (n === 0) return 'الدخول في دورة المراجعة بعد القادمة';
+  if (n === 10) return '١٠ أيام';
+  if (n === 30) return '٣٠ يومًا (الافتراضي)';
+  return `${num(n)} يومًا`;
+}
+
+/** Rabt duration for all memorized pages together, or split between new/weak and old strong pages. */
+export function RabtCard({ me }: { me: Me }) {
   const { store, s } = useApp();
-  const [days, setDays] = useState<StrongRabt>(me.strongRabt);
+  const [mode, setMode] = useState<'combined' | 'split'>(me.splitRabt ? 'split' : 'combined');
+  const [rabtDays, setRabtDays] = useState<RabtOption>(me.rabtDays);
+  const [strongRabt, setStrongRabt] = useState<RabtOption>(me.strongRabt);
+  const split = mode === 'split';
+  const changed = split !== me.splitRabt || rabtDays !== me.rabtDays || (split && strongRabt !== me.strongRabt);
+  const select = (label: string, value: RabtOption, onChange: (n: RabtOption) => void) => (
+    <Field label={label}>
+      {(p) => (
+        <select {...p} value={value} onChange={(e) => onChange(Number(e.currentTarget.value) as RabtOption)}>
+          {RABT_OPTIONS.map((n) => <option key={n} value={n}>{rabtOptionLabel(n)}</option>)}
+        </select>
+      )}
+    </Field>
+  );
   return (
-    <section class="card" id="strong-rabt" aria-label="مدة ربط الحفظ القديم القوي">
-      <Choices legend="مدة ربط الحفظ القديم القوي" value={days} onChange={setDays}
-        options={STRONG_RABT.map((n) => ({ value: n, label: n === 10 ? `${num(n)} أيام` : `${num(n)} يومًا`, hint: n === 30 ? 'مثل باقي الصفحات (موصى به)' : undefined }))} />
-      <p class="hint">تسري على كل صفحات «القديم القوي»، ما حُفظ منها وما سيُحفظ. الصفحة التي تجاوزت المدة تنتقل إلى المراجعة مع بداية الدورة التالية. خففها إذا ثقل الربط.</p>
-      <Button kind="main" busy={s.busy === 'strongRabt'} disabled={!store.canWrite || days === me.strongRabt} onClick={() => void store.write({ type: 'strongRabt', days })}>حفظ</Button>
+    <section class="card" id="strong-rabt" aria-label="مدة الربط">
+      <h2>مدة الربط</h2>
+      <Choices legend="تطبيق مدة الربط" value={mode} onChange={setMode} options={[
+        { value: 'combined' as const, label: 'مدة واحدة لكل المحفوظ', hint: 'الجديد والقديم الضعيف والقديم القوي معًا' },
+        { value: 'split' as const, label: 'فصل القديم القوي عن الجديد والضعيف' },
+      ]} />
+      {split ? (
+        <>
+          {select('مدة ربط الجديد والقديم الضعيف', rabtDays, setRabtDays)}
+          {select('مدة ربط القديم القوي', strongRabt, setStrongRabt)}
+        </>
+      ) : (
+        select('مدة الربط', rabtDays, setRabtDays)
+      )}
+      <p class="hint">تسري على كل الصفحات المحفوظة وما سيُحفظ. الصفحة التي أتمت المدة تنتقل إلى المراجعة دفعة مع بداية الدورة التالية.</p>
+      <Button kind="main" busy={s.busy === 'rabt'} disabled={!store.canWrite || !changed}
+        onClick={() => void store.write({ type: 'rabt', rabtDays, strongRabt: split ? strongRabt : me.strongRabt, split })}>حفظ</Button>
     </section>
   );
 }
@@ -126,7 +158,7 @@ export function Amount({ me }: { me: Me }) {
         <Button kind="main" busy={s.busy === 'config'} disabled={!store.canWrite || !changed} onClick={() => void store.write({ type: 'config', config: toConfig(value) })}>تعديل</Button>
       </section>
       <ReviewDaysCard me={me} />
-      <StrongRabtCard me={me} />
+      <RabtCard key={JSON.stringify([me.rabtDays, me.strongRabt, me.splitRabt])} me={me} />
       <ReadingSettings key={JSON.stringify(me.reading)} me={me} />
     </>
   );

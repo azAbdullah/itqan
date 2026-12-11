@@ -18,13 +18,17 @@ export interface ReviewItem { unit: Unit; segment?: 'before' | 'after' }
 export interface Assignment { repeat: Unit[]; rabt: Unit[]; review: ReviewItem[]; hifz: Unit[]; reading?: number[] }
 
 /** Even parts are fixed for the whole cycle. */
-export type Cycle = { kind: 'even'; next: number; parts: Unit[][] } | { kind: 'tahzib'; next: number };
+export type Cycle =
+  | { kind: 'even'; next: number; parts: Unit[][]; started?: Day; prevStarted?: Day }
+  | { kind: 'tahzib'; next: number; started?: Day; prevStarted?: Day };
 
 export interface Plan {
   /** The chosen surah or juz; null means page order. */
   focus: Focus | null;
   dailyUnits: number;
-  /** Old strong pages and their rabt period; every other page has RABT_DAYS. */
+  /** Days in rabt for non-strong pages (or 0 to enter review on the cycle after next); default RABT_DAYS. */
+  rabtDays?: number;
+  /** Old strong pages and their rabt period; every other page uses rabtDays. */
   strong?: ReadonlySet<Unit>;
   strongRabt?: number;
   /** Days of a review cycle, 6 or 7; a new cycle takes it, a running one keeps its parts. */
@@ -98,22 +102,31 @@ export function freshAssignment(plan: Plan, day: Day): { assignment: Assignment;
   const repeat = [...plan.pendingRepeat].filter(ready).sort(asc);
   const repeating = new Set(repeat);
   const waiting = new Set([...plan.pendingRepeat].filter((u) => !repeating.has(u)));
-  // Thirty days, the day of memorization included. Days compare as text, which is far
-  // cheaper than parsing up to 1208 dates.
-  const rabtFrom = addDays(day, 1 - RABT_DAYS);
+  const prevCycle = plan.cycle;
+  const prevLen = prevCycle ? (prevCycle.kind === 'even' ? prevCycle.parts.length : TAHZIB_DAYS) : 0;
+  const startingCycle = !prevCycle || prevCycle.next >= prevLen;
+  const cycleCutoff: Day = startingCycle
+    ? (prevCycle ? (prevCycle.started ?? addDays(day, -prevLen)) : day)
+    : (prevCycle.prevStarted ?? prevCycle.started ?? addDays(day, -prevLen));
+
+  const baseDays = plan.rabtDays ?? RABT_DAYS;
   const linked: Unit[] = [], old: Unit[] = [];
   for (const [u, on] of plan.memorized) {
     if (repeating.has(u) || waiting.has(u)) continue;
     if (on !== null && on >= day) continue;
-    const from = plan.strong?.has(u) ? addDays(day, 1 - (plan.strongRabt ?? RABT_DAYS)) : rabtFrom;
-    (on !== null && on > from ? linked : old).push(u);
+    const days = plan.strong?.has(u) ? (plan.strongRabt ?? baseDays) : baseDays;
+    // Thirty days (or custom days), the day of memorization included; 0 waits for the cycle after next.
+    // Days compare as text, which is far cheaper than parsing up to 1208 dates.
+    const isLinked = on !== null && (days === 0 ? on >= cycleCutoff : on > addDays(day, 1 - days));
+    (isLinked ? linked : old).push(u);
   }
 
   const complete = plan.memorized.size === UNITS;
-  let cycle = plan.cycle;
-  if (!cycle || cycle.next >= (cycle.kind === 'even' ? cycle.parts.length : TAHZIB_DAYS)) {
-    cycle = complete ? { kind: 'tahzib', next: 0 } : { kind: 'even', next: 0, parts: splitEvenly(old, plan.reviewDays ?? REVIEW_DAYS) };
-  }
+  const cycle: Cycle = !prevCycle || prevCycle.next >= prevLen
+    ? (complete
+      ? { kind: 'tahzib', next: 0, started: day, prevStarted: cycleCutoff }
+      : { kind: 'even', next: 0, parts: splitEvenly(old, plan.reviewDays ?? REVIEW_DAYS), started: day, prevStarted: cycleCutoff })
+    : prevCycle;
   // Pages move from rabt to review together when a cycle starts; until then they stay in
   // rabt, so no page is ever in neither.
   const reviewed = new Set(cycle.kind === 'even' ? cycle.parts.flat() : old);

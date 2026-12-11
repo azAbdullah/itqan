@@ -229,6 +229,33 @@ describe('wirds', () => {
     expect(after.rabt).toEqual([]);
     expect(pages(after.review.map((i) => i.unit)).at(-1)).toBe(604);
   });
+  it('supports custom rabt days and cycle-after-next (0) with optional split for strong pages', () => {
+    let plan: Plan = { ...emptyPlan(), memorized: new Map(page(1).map((u) => [u, null])), rabtDays: 0, strong: new Set(page(3)), strongRabt: 10 };
+    let day = '2026-12-01';
+    // Cycle 1 (6 days): memorize page 2 on day 1, page 3 (strong) on day 2.
+    for (let i = 0; i < 6; i++, day = addDays(day, 1)) {
+      const r = freshAssignment(plan, day);
+      plan = r.plan;
+      if (i === 0) plan = memorize(plan, page(2), day);
+      if (i === 1) plan = memorize(plan, page(3), day);
+    }
+    // Cycle 2 starts on day 7 (2026-12-07): page 2 (rabtDays: 0) stays in rabt throughout Cycle 2.
+    const c2d1 = freshAssignment(plan, day);
+    expect(pages(c2d1.assignment.rabt)).toEqual([2, 3]);
+    expect(pages(c2d1.assignment.review.map((i) => i.unit))).toEqual([1]);
+    plan = c2d1.plan;
+    for (let i = 1; i < 6; i++) {
+      day = addDays(day, 1);
+      const r = freshAssignment(plan, day);
+      plan = r.plan;
+    }
+    // Cycle 3 starts on day 13 (2026-12-13): page 2 (cycle-after-next) and page 3 (strongRabt 10, saved 12-02 -> 12 days) enter review.
+    day = addDays(day, 1);
+    const c3d1 = freshAssignment(plan, day);
+    expect(c3d1.assignment.rabt).toEqual([]);
+    const inC3 = c3d1.plan.cycle?.kind === 'even' ? pages(c3d1.plan.cycle.parts.flat()) : [];
+    expect(inC3).toEqual([1, 2, 3]);
+  });
 });
 
 describe('standing', () => {
